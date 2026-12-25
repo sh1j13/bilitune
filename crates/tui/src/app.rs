@@ -2401,28 +2401,60 @@ impl App {
 
     fn activate_selected(&mut self) -> Action {
         match self.view {
-            View::Discover => {
-                let track = match self.discover_tab {
-                    DiscoverTab::UpNext => {
-                        if self.home_showing_queue() {
-                            self.queue.get(self.queue_selected).cloned()
-                        } else {
-                            self.toplist_tracks.get(self.toplist_selected).cloned()
-                        }
+            View::Discover => match self.discover_tab {
+                DiscoverTab::UpNext => {
+                    if self.home_showing_queue() {
+                        self.queue
+                            .get(self.queue_selected)
+                            .cloned()
+                            .map(Action::PlayTrack)
+                            .unwrap_or(Action::None)
+                    } else {
+                        self.toplist_tracks
+                            .get(self.toplist_selected)
+                            .cloned()
+                            .map(|t| Action::PlayTracks {
+                                tracks: vec![t],
+                                start_index: 0,
+                            })
+                            .unwrap_or(Action::None)
                     }
-                    DiscoverTab::Toplist => self.toplist_tracks.get(self.toplist_selected).cloned(),
-                    DiscoverTab::RegionRcmd => {
-                        self.region_tracks.get(self.region_selected).cloned()
-                    }
-                };
-                track.map(Action::PlayTrack).unwrap_or(Action::None)
-            }
+                }
+                DiscoverTab::Toplist => self
+                    .toplist_tracks
+                    .get(self.toplist_selected)
+                    .cloned()
+                    .map(|t| Action::PlayTracks {
+                        tracks: vec![t],
+                        start_index: 0,
+                    })
+                    .unwrap_or(Action::None),
+                DiscoverTab::RegionRcmd => self
+                    .region_tracks
+                    .get(self.region_selected)
+                    .cloned()
+                    .map(|t| Action::PlayTracks {
+                        tracks: vec![t],
+                        start_index: 0,
+                    })
+                    .unwrap_or(Action::None),
+            },
             View::Search => {
                 if self.search_tab == SearchTab::Local {
-                    self.local_search_matches()
-                        .get(self.search_local_selected)
-                        .map(|(t, _)| Action::PlayTrack(t.clone()))
-                        .unwrap_or(Action::None)
+                    let tracks: Vec<Track> = self
+                        .local_search_matches()
+                        .into_iter()
+                        .map(|(t, _)| t)
+                        .collect();
+                    if tracks.is_empty() {
+                        Action::None
+                    } else {
+                        let start_index = self.search_local_selected.min(tracks.len() - 1);
+                        Action::PlayTracks {
+                            tracks,
+                            start_index,
+                        }
+                    }
                 } else if self.search_tab == SearchTab::Playlist {
                     if let Some(col) = &self.search_active_collection {
                         if col.tracks.is_empty() {
@@ -2448,10 +2480,17 @@ impl App {
                     self.toplist_tracks
                         .get(self.search_empty_selected)
                         .cloned()
-                        .map(Action::PlayTrack)
+                        .map(|t| Action::PlayTracks {
+                            tracks: vec![t],
+                            start_index: 0,
+                        })
                         .unwrap_or(Action::None)
-                } else if let Some(track) = self.search_results.get(self.search_selected).cloned() {
-                    Action::PlayTrack(track)
+                } else if !self.search_results.is_empty() {
+                    let start_index = self.search_selected.min(self.search_results.len() - 1);
+                    Action::PlayTracks {
+                        tracks: self.search_results.clone(),
+                        start_index,
+                    }
                 } else {
                     Action::None
                 }
@@ -2464,32 +2503,51 @@ impl App {
                 }
             }
             View::Pages => {
-                if let (Some(base), Some(page)) = (
-                    self.multip_track.as_ref(),
-                    self.multip_pages.get(self.multip_selected),
-                ) {
-                    Action::PlayTrack(build_page_track(base, page))
+                if let Some(base) = self.multip_track.as_ref() {
+                    let tracks: Vec<Track> = self
+                        .multip_pages
+                        .iter()
+                        .map(|p| build_page_track(base, p))
+                        .collect();
+                    if tracks.is_empty() {
+                        Action::None
+                    } else {
+                        let start_index = self.multip_selected.min(tracks.len() - 1);
+                        Action::PlayTracks {
+                            tracks,
+                            start_index,
+                        }
+                    }
                 } else {
                     Action::None
                 }
             }
             View::Library => match self.library_tab {
-                LibraryTab::Liked => self
-                    .liked_tracks
-                    .get(self.liked_selected)
-                    .cloned()
-                    .map(Action::PlayTrack)
-                    .unwrap_or(Action::None),
+                LibraryTab::Liked => {
+                    if self.liked_tracks.is_empty() {
+                        Action::None
+                    } else {
+                        let start_index = self.liked_selected.min(self.liked_tracks.len() - 1);
+                        Action::PlayTracks {
+                            tracks: self.liked_tracks.clone(),
+                            start_index,
+                        }
+                    }
+                }
                 LibraryTab::Favorites => {
                     if !self.auth_status.logged_in {
                         return self.open_qr_modal();
                     }
                     if self.fav_active_folder.is_some() {
-                        self.fav_items
-                            .get(self.fav_item_selected)
-                            .cloned()
-                            .map(Action::PlayTrack)
-                            .unwrap_or(Action::None)
+                        if self.fav_items.is_empty() {
+                            Action::None
+                        } else {
+                            let start_index = self.fav_item_selected.min(self.fav_items.len() - 1);
+                            Action::PlayTracks {
+                                tracks: self.fav_items.clone(),
+                                start_index,
+                            }
+                        }
                     } else if let Some(folder) =
                         self.fav_folders.get(self.fav_folder_selected).cloned()
                     {
@@ -2506,11 +2564,17 @@ impl App {
                 }
                 LibraryTab::Playlists => {
                     if self.playlist_active.is_some() {
-                        self.playlist_tracks
-                            .get(self.playlist_track_selected)
-                            .cloned()
-                            .map(Action::PlayTrack)
-                            .unwrap_or(Action::None)
+                        if self.playlist_tracks.is_empty() {
+                            Action::None
+                        } else {
+                            let start_index = self
+                                .playlist_track_selected
+                                .min(self.playlist_tracks.len() - 1);
+                            Action::PlayTracks {
+                                tracks: self.playlist_tracks.clone(),
+                                start_index,
+                            }
+                        }
                     } else if let Some(pl) = self.playlists.get(self.playlist_selected).cloned() {
                         let id = pl.id;
                         self.playlist_active = Some(pl);
@@ -2526,7 +2590,10 @@ impl App {
                     .history_tracks
                     .get(self.history_selected)
                     .cloned()
-                    .map(Action::PlayTrack)
+                    .map(|t| Action::PlayTracks {
+                        tracks: vec![t],
+                        start_index: 0,
+                    })
                     .unwrap_or(Action::None),
             },
             View::Account => {
@@ -2590,7 +2657,10 @@ impl App {
                 return if col.tracks.is_empty() {
                     Action::None
                 } else {
-                    Action::EnqueueMany(col.tracks.clone())
+                    Action::PlayTracks {
+                        tracks: col.tracks.clone(),
+                        start_index: 0,
+                    }
                 };
             }
             return self
@@ -2628,7 +2698,10 @@ impl App {
         if tracks.is_empty() {
             Action::None
         } else {
-            Action::EnqueueMany(tracks)
+            Action::PlayTracks {
+                tracks,
+                start_index: 0,
+            }
         }
     }
 
@@ -3387,7 +3460,13 @@ mod tests {
             modifiers: KeyModifiers::NONE,
         };
         assert_eq!(app.handle_mouse(click, area), Action::None);
-        assert_eq!(app.handle_mouse(click, area), Action::PlayTrack(track));
+        assert_eq!(
+            app.handle_mouse(click, area),
+            Action::PlayTracks {
+                tracks: vec![track],
+                start_index: 0,
+            }
+        );
     }
 
     #[test]
@@ -4098,7 +4177,10 @@ mod tests {
         assert_eq!(app.current_selected_index(), 1);
         assert_eq!(
             app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
-            Action::PlayTrack(t2.clone())
+            Action::PlayTracks {
+                tracks: vec![t2.clone()],
+                start_index: 0,
+            }
         );
 
         // Move back up with k and play first hot track.
@@ -4109,7 +4191,10 @@ mod tests {
         assert_eq!(app.current_selected_index(), 0);
         assert_eq!(
             app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
-            Action::PlayTrack(t1)
+            Action::PlayTracks {
+                tracks: vec![t1],
+                start_index: 0,
+            }
         );
     }
 
@@ -4177,6 +4262,63 @@ mod tests {
         assert_eq!(
             app.handle_key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE)),
             Action::ToggleLike(now_playing)
+        );
+    }
+
+    #[test]
+    fn context_playback_replaces_queue_for_single_search_playlist_and_keeps_queue_jump() {
+        let mut app = App::new(AppConfig::default());
+        let t1 = sample_track("BV1a", "1", "歌一");
+        let t2 = sample_track("BV1b", "2", "歌二");
+        let t3 = sample_track("BV1c", "3", "歌三");
+
+        // 1) Single track from Discover -> Toplist replaces queue with 1 track.
+        app.view = View::Discover;
+        app.discover_tab = DiscoverTab::Toplist;
+        app.toplist_tracks = vec![t1.clone(), t2.clone()];
+        app.toplist_selected = 1;
+        assert_eq!(
+            app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            Action::PlayTracks {
+                tracks: vec![t2.clone()],
+                start_index: 0,
+            }
+        );
+
+        // 2) Search results play the full search list starting from selected track.
+        app.view = View::Search;
+        app.search_tab = SearchTab::Video;
+        app.search_query = "测试".into();
+        app.search_results = vec![t1.clone(), t2.clone(), t3.clone()];
+        app.search_selected = 1;
+        assert_eq!(
+            app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            Action::PlayTracks {
+                tracks: vec![t1.clone(), t2.clone(), t3.clone()],
+                start_index: 1,
+            }
+        );
+
+        // 3) Library -> Liked plays the entire liked playlist from selected track.
+        app.view = View::Library;
+        app.library_tab = LibraryTab::Liked;
+        app.liked_tracks = vec![t1.clone(), t3.clone()];
+        app.liked_selected = 1;
+        assert_eq!(
+            app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            Action::PlayTracks {
+                tracks: vec![t1.clone(), t3.clone()],
+                start_index: 1,
+            }
+        );
+
+        // 4) Queue view jumps within the current queue via PlayTrack without replacing it.
+        app.view = View::Queue;
+        app.queue = vec![t1.clone(), t2.clone()];
+        app.queue_selected = 1;
+        assert_eq!(
+            app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            Action::PlayTrack(t2)
         );
     }
 }

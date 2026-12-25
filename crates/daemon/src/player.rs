@@ -697,9 +697,9 @@ impl PlayerService {
         let mode = st.playback.play_mode;
         match mode {
             PlayMode::Sequential => (cur + 1 < len).then_some(cur + 1),
-            PlayMode::LoopAll => Some((cur + 1) % len),
+            PlayMode::LoopAll => (len > 1).then_some((cur + 1) % len),
             PlayMode::LoopOne => Some(cur),
-            PlayMode::Shuffle => Some(pick_shuffle_index(len, Some(cur))),
+            PlayMode::Shuffle => (len > 1).then(|| pick_shuffle_index(len, Some(cur))),
         }
     }
 
@@ -1053,6 +1053,11 @@ impl PlayerService {
             ));
         }
         let target = start_index.min(tracks.len() - 1);
+        {
+            let mut st = lock_unpoisoned(&self.shared);
+            st.roaming_active = false;
+            st.roaming_in_flight = false;
+        }
         self.set_queue(tracks);
         self.play_at(target).await
     }
@@ -3219,7 +3224,13 @@ mod tests {
             assert!(next < 3);
         }
 
+        // A single-track queue stops at EOS in Sequential / LoopAll / Shuffle,
+        // and only repeats when explicitly set to LoopOne.
         svc.set_queue(vec![mock_track("BV_ONLY")]);
+        assert_eq!(svc.next_index_on_eos(), None);
+        svc.set_play_mode(PlayMode::LoopAll);
+        assert_eq!(svc.next_index_on_eos(), None);
+        svc.set_play_mode(PlayMode::LoopOne);
         assert_eq!(svc.next_index_on_eos(), Some(0));
     }
 

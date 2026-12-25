@@ -3267,7 +3267,7 @@ fn render_search_collections_view(
                 frame,
                 footer_area,
                 &format!(
-                    "{} · {} · 共 {} 首   [回车]从此处播整集  [A]整集入队  [s]顺序/循环/随机  [Esc]返回",
+                    "{} · {} · 共 {} 首   [回车]从此处播整集  [A]从头播整集  [s]顺序/循环/随机  [Esc]返回",
                     col.kind.label(),
                     col.title,
                     col.tracks.len()
@@ -3356,7 +3356,7 @@ fn render_search_collections_view(
             frame,
             footer_area,
             &format!(
-                "歌单/合集 · 第 {} 页 · 共 {} 个合集   [回车]展开选歌  [A]整集播放  [a]整集入队  [s]顺序/循环/随机",
+                "歌单/合集 · 第 {} 页 · 共 {} 个合集   [回车]展开选歌  [A]整集播放  [s]顺序/循环/随机",
                 app.search_page,
                 app.search_collections.len()
             ),
@@ -3631,7 +3631,7 @@ fn render_multip_view(
         render_list_footer(
             frame,
             footer_area,
-            &format!("共 {} 个分集   [A] 全部入队  [Esc] 返回", app.multip_pages.len()),
+            &format!("共 {} 个分集   [回车]从此处播整集  [A]从头播整集  [Esc] 返回", app.multip_pages.len()),
             colors,
         );
     }
@@ -4039,9 +4039,9 @@ fn context_shortcut_footer(app: &App) -> &'static str {
                 "[回车]提交搜索  [Esc]退出输入"
             } else if app.search_tab == SearchTab::Playlist {
                 if app.search_active_collection.is_some() {
-                    "[回车]从此处播整集 [a]单曲入队 [A]整集入队 [s]顺序/循环/随机 [Esc]返回合集"
+                    "[回车]从此处播整集 [A]从头播整集 [s]顺序/循环/随机 [Esc]返回合集"
                 } else {
-                    "[/]搜索 [回车]展开合集 [A]整集播放 [a]整集入队 [s]顺序/循环/随机 [</>]翻页"
+                    "[/]搜索 [回车]展开合集 [A]整集播放 [s]顺序/循环/随机 [</>]翻页"
                 }
             } else {
                 "[/]搜索 [回车]播放 [a]入队 [f]喜欢 [P]分集 [</>]翻页 [l]歌词 [?]帮助"
@@ -4049,7 +4049,7 @@ fn context_shortcut_footer(app: &App) -> &'static str {
         }
         View::Library => match app.library_tab {
             LibraryTab::Liked => {
-                "[回车]播放 [a]入队 [A]全入队 [f/d]取消喜欢 [b]歌单 [[/]]切分类 [?]帮助"
+                "[回车]播整单 [A]从头播 [f/d]取消喜欢 [s]顺序/循环/随机 [[/]]切分类 [?]帮助"
             }
             LibraryTab::Playlists => {
                 "[回车]打开/播放 [C]新建 [d]删除 [a]入队 [[/]]切分类 [?]帮助"
@@ -4065,7 +4065,7 @@ fn context_shortcut_footer(app: &App) -> &'static str {
         View::Lyrics => "[t]开关翻译 [[/]]偏移±200ms [c]主题 [空格]播/停 [n/p]切歌 [?]帮助",
         View::Account => "[u]扫码登录 [S]短信登录 [L]退出登录 [Esc]返回 [?]帮助",
         View::Settings => "[j/k]选择 [←/→/回车]修改 [c]切主题 [?]帮助",
-        View::Pages => "[回车]播放分集 [a]入队 [A]全部入队 [r]刷新 [Esc]返回",
+        View::Pages => "[回车]从此处播分集 [A]从头播全部分集 [r]刷新 [Esc]返回",
     }
 }
 
