@@ -2329,7 +2329,7 @@ fn render_home_lyrics(
     }
     let Some(doc) = &app.lyrics else {
         let msg = if app.playback.current_track.is_some() {
-            "暂无歌词\n\n按 5 或 l 查看歌词页"
+            "暂无歌词\n\n按 l 或点击标题查看全屏歌词"
         } else {
             "等待播放歌曲..."
         };
