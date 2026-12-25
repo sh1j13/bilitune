@@ -35,10 +35,12 @@ pub struct LayoutRegions {
     pub brand_logo: Option<Rect>,
     pub account_pill: Option<Rect>,
     pub sidebar_items: Vec<(Rect, View)>,
+    pub nav_icon_slots: Vec<(Rect, View)>,
     pub main_panel: Rect,
     pub home_left: Option<Rect>,
     pub home_center: Option<Rect>,
     pub home_right: Option<Rect>,
+    pub home_lyrics_header: Option<Rect>,
     pub home_cover: Option<Rect>,
     pub home_deck: Option<Rect>,
     pub ctrl_mode: Option<Rect>,
@@ -47,6 +49,8 @@ pub struct LayoutRegions {
     pub ctrl_next: Option<Rect>,
     pub ctrl_mute: Option<Rect>,
     pub ctrl_queue: Option<Rect>,
+    pub vol_icon_slot: Option<Rect>,
+    pub queue_icon_slot: Option<Rect>,
     pub ctrl_like: Option<Rect>,
     pub panel_header: Option<Rect>,
     pub search_input: Option<Rect>,
@@ -171,12 +175,11 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
     regions.transport = transport;
     regions.main_panel = body;
 
-    // Top navigation bar hitboxes: mini TV logo + BILI MUSIC + 5 tabs + right account pill.
+    // Top navigation bar hitboxes: mini TV logo + BILI MUSIC + 4 dynamic icon pills (Plan B) + account pill.
     if top_bar.height >= 1 && top_bar.width >= 30 {
         let nav_y = top_bar.y;
         let brand_w: u16 = 16;
         regions.brand_logo = Some(Rect::new(top_bar.x + 1, nav_y, 2, 1));
-        let compact_tabs = top_bar.width < 92;
 
         let acc_text = if app.auth_status.logged_in {
             if top_bar.width >= 102 {
@@ -207,16 +210,21 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
             .unwrap_or(top_bar.x + top_bar.width);
         let mut cur_x = top_bar.x + brand_w;
         for &v in &View::ALL {
-            let label = if compact_tabs {
-                format!("[{}{}]", v.hotkey(), v.label())
+            let active = app.view == v;
+            let w: u16 = if active {
+                // " " + 2-col icon + " " + label + " "
+                (1 + 2 + 1 + Line::from(v.label()).width() + 1) as u16
             } else {
-                format!(" [{} {}] ", v.hotkey(), v.label())
+                // " " + 2-col icon + " "
+                4
             };
-            let w = Line::from(label.as_str()).width() as u16;
             if cur_x + w <= nav_limit_x {
                 regions
                     .sidebar_items
                     .push((Rect::new(cur_x, nav_y, w, 1), v));
+                regions
+                    .nav_icon_slots
+                    .push((Rect::new(cur_x + 1, nav_y, 2, 1), v));
                 cur_x = cur_x.saturating_add(w + 1);
             }
         }
@@ -256,6 +264,12 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
             regions.home_left = Some(cols[0]);
             regions.home_center = Some(cols[2]);
             regions.home_right = Some(cols[4]);
+            regions.home_lyrics_header = Some(Rect::new(
+                cols[4].x + 1,
+                cols[4].y,
+                12.min(cols[4].width.saturating_sub(2)),
+                1,
+            ));
         } else if body.width >= 74 {
             let cols = Layout::default()
                 .direction(Direction::Horizontal)
@@ -363,15 +377,15 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
                 }
 
                 // Centered control button hitboxes on row 1 of controls area:
-                // [ ⇄ ] │ ◀◀ [ ❚❚ ] ▶▶ │ 󰕾 ▮▮▮▮▮▮▮▮▯▯ 100% │ 󰲸
+                // [ ⇄ ] │ ◀◀ [ ❚❚ ] ▶▶ │ [vol 2col] ▮▮▮▮▮▮▮▮▯▯ 100% │ [queue 4col]
                 let ctrl = cchunks[2];
                 let cy = ctrl.y + if ctrl.height >= 2 { 1 } else { 0 };
-                let show_vol = ctrl.width >= 48;
+                let show_vol = ctrl.width >= 50;
                 let show_queue = ctrl.width >= 26;
                 let mode_w = Line::from(format!(" {} ", play_mode_icon(app.playback.play_mode)))
                     .width() as u16;
-                let queue_w = Line::from(" \u{f0cb8} ").width() as u16;
-                let vol_w: u16 = if show_vol { 20 } else { 0 };
+                let queue_w: u16 = 4; // " " + 2-col icon + " "
+                let vol_w: u16 = if show_vol { 21 } else { 0 }; // " │ " (3) + 2-col icon + " " (1) + 10 bars + " 100%" (5)
                 let queue_part_w: u16 = if show_queue { 3 + queue_w } else { 0 };
                 let total_w = mode_w + 3 + 4 + 1 + 4 + 1 + 4 + vol_w + queue_part_w;
                 let sx = ctrl.x + ctrl.width.saturating_sub(total_w) / 2;
@@ -382,11 +396,13 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
                 regions.ctrl_next = Some(Rect::new(px + 10, cy, 4, 1));
                 let mut cx = px + 14;
                 if show_vol {
-                    regions.ctrl_mute = Some(Rect::new(cx + 3, cy, 17, 1));
-                    cx += 20;
+                    regions.vol_icon_slot = Some(Rect::new(cx + 3, cy, 2, 1));
+                    regions.ctrl_mute = Some(Rect::new(cx + 3, cy, 18, 1));
+                    cx += 21;
                 }
                 if show_queue {
                     regions.ctrl_queue = Some(Rect::new(cx + 3, cy, queue_w, 1));
+                    regions.queue_icon_slot = Some(Rect::new(cx + 4, cy, 2, 1));
                 }
             } else if padded.height >= 2 {
                 regions.home_deck = Some(padded);
@@ -666,22 +682,13 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
             }
         }
 
-        // Slim seek bar + clickable icon-only play mode + Nerd Font volume inside the 4-row bottom footer on non-Home pages.
+        // Slim seek bar + clickable icon-only play mode + font-independent volume & queue icons on non-Home pages.
         let ft_inner = Block::default().borders(Borders::ALL).inner(transport);
-        if ft_inner.height >= 2 && ft_inner.width > 20 {
+        if ft_inner.height >= 2 && ft_inner.width > 24 {
             let mode_str = format!(" {} ", play_mode_icon(app.playback.play_mode));
             let mode_w = Line::from(mode_str.as_str()).width() as u16;
-            let vol_str = if app.is_muted() {
-                "\u{f0581} 静音".to_string()
-            } else {
-                format!(
-                    "{} {:>3}%",
-                    volume_glyph(app.playback.volume),
-                    (app.playback.volume * 100.0).round() as u32
-                )
-            };
-            let vol_w = Line::from(vol_str.as_str()).width() as u16;
-            let queue_w = Line::from(" \u{f0cb8} ").width() as u16;
+            let vol_w: u16 = 2 + 1 + 4; // 2-col icon + " " + ("静音" or "100%")
+            let queue_w: u16 = 4; // " " + 2-col icon + " "
             let right_w = 6 + 2 + mode_w + 2 + vol_w + 2 + queue_w; // "-00:00" + "  " + mode + "  " + vol + "  " + queue
             let sx = ft_inner.x + 1 + 6;
             let sw = ft_inner.width.saturating_sub(2 + 6 + 1 + right_w);
@@ -692,8 +699,10 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
                 let vol_x = mode_x + mode_w + 2;
                 let queue_x = vol_x + vol_w + 2;
                 regions.ctrl_mode = Some(Rect::new(mode_x, ft_inner.y, mode_w, 1));
+                regions.vol_icon_slot = Some(Rect::new(vol_x, ft_inner.y, 2, 1));
                 regions.ctrl_mute = Some(Rect::new(vol_x, ft_inner.y, vol_w, 1));
                 regions.ctrl_queue = Some(Rect::new(queue_x, ft_inner.y, queue_w, 1));
+                regions.queue_icon_slot = Some(Rect::new(queue_x + 1, ft_inner.y, 2, 1));
             }
         }
     }
@@ -1536,7 +1545,7 @@ fn render_top_bar(
     let brand_prefix = if app.kitty_graphics {
         "    "
     } else {
-        " \u{f07f4}  "
+        " ◫  "
     };
     let brand_spans = vec![
         Span::styled(brand_prefix, Style::default().fg(colors.accent)),
@@ -1552,13 +1561,17 @@ fn render_top_bar(
         Rect::new(area.x, nav_y, brand_w.min(area.width), 1),
     );
 
-    let compact_tabs = area.width < 92;
     for &(tab_rect, v) in &regions.sidebar_items {
         let active = app.view == v;
-        let label = if compact_tabs {
-            format!("[{}{}]", v.hotkey(), v.label())
+        let icon_str = if app.kitty_graphics {
+            "  "
         } else {
-            format!(" [{} {}] ", v.hotkey(), v.label())
+            nav_fallback_icon(v)
+        };
+        let label = if active {
+            format!(" {icon_str} {} ", v.label())
+        } else {
+            format!(" {icon_str} ")
         };
         let style = if active {
             Style::default()
@@ -2176,7 +2189,7 @@ fn render_home_dashboard(
                 PlaybackStatus::Playing => " ❚❚ ",
                 _ => "  ▶ ",
             };
-            let show_vol = padded.width >= 48;
+            let show_vol = padded.width >= 50;
             let show_queue = padded.width >= 26;
             let mut spans = vec![
                 Span::styled(
@@ -2201,18 +2214,22 @@ fn render_home_dashboard(
             ];
             if show_vol {
                 spans.push(Span::styled(" │ ", Style::default().fg(colors.border)));
+                let vol_icon_str = if app.kitty_graphics {
+                    "   "
+                } else if app.is_muted() {
+                    "✕  "
+                } else {
+                    "◁  "
+                };
                 if app.is_muted() {
-                    spans.push(Span::styled("\u{f0581} ", Style::default().fg(colors.warning)));
+                    spans.push(Span::styled(vol_icon_str, Style::default().fg(colors.warning)));
                     spans.push(Span::styled("▮".repeat(10), Style::default().fg(colors.border)));
                     spans.push(Span::styled("   0%", Style::default().fg(colors.text_muted)));
                 } else {
                     let pct = (app.playback.volume * 100.0).round() as u32;
                     let filled = ((app.playback.volume * 10.0).round() as usize).min(10);
                     let empty = 10 - filled;
-                    spans.push(Span::styled(
-                        format!("{} ", volume_glyph(app.playback.volume)),
-                        Style::default().fg(colors.accent),
-                    ));
+                    spans.push(Span::styled(vol_icon_str, Style::default().fg(colors.accent)));
                     spans.push(Span::styled("▮".repeat(filled), Style::default().fg(colors.accent)));
                     spans.push(Span::styled("▮".repeat(empty), Style::default().fg(colors.border)));
                     spans.push(Span::styled(
@@ -2231,7 +2248,8 @@ fn render_home_dashboard(
                 } else {
                     Style::default().fg(colors.text_secondary)
                 };
-                spans.push(Span::styled(" \u{f0cb8} ", q_style));
+                let q_label = if app.kitty_graphics { "    " } else { " ≡  " };
+                spans.push(Span::styled(q_label, q_style));
             }
             frame.render_widget(
                 Paragraph::new(Line::from(spans)).alignment(Alignment::Center),
@@ -4205,15 +4223,17 @@ fn play_mode_icon(mode: PlayMode) -> &'static str {
     }
 }
 
-fn volume_glyph(volume: f64) -> &'static str {
-    if volume <= 0.001 {
-        "\u{f0581}" // 󰖁 muted
-    } else if volume < 0.35 {
-        "\u{f057f}" // 󰕿 low
-    } else if volume < 0.70 {
-        "\u{f0580}" // 󰖀 medium
-    } else {
-        "\u{f057e}" // 󰕾 high
+/// Universal standard Unicode fallback icons for non-Kitty terminals (zero Nerd Font PUA dependency).
+fn nav_fallback_icon(v: View) -> &'static str {
+    match v {
+        View::Discover => "⌂ ",
+        View::Search => "⌕ ",
+        View::Library => "♫ ",
+        View::Settings => "⚙ ",
+        View::Lyrics => "≡ ",
+        View::Queue => "≡ ",
+        View::Account => "● ",
+        View::Pages => "◫ ",
     }
 }
 
@@ -4297,7 +4317,7 @@ fn context_shortcut_footer(app: &App) -> &'static str {
                 }
             }
         },
-        View::Queue => "[回车]播放 [d]移除 [J/K]排序 [C]清空 [s]模式 [4]歌词 [?]帮助",
+        View::Queue => "[回车]播放 [d]移除 [J/K]排序 [C]清空 [s]模式 [l]歌词 [?]帮助",
         View::Lyrics => "[↑/↓]选句 [回车]跳转播放 [t]翻译 [[/]]偏移±200ms [o]播放列表 [c]主题 [?]帮助",
         View::Account => "[u]扫码登录 [S]短信登录 [L]退出登录 [o]播放列表 [Esc]返回 [?]帮助",
         View::Settings => "[j/k]选择 [←/→/回车]修改 [o]播放列表 [c]切主题 [?]帮助",
@@ -4353,12 +4373,18 @@ fn render_prototype_footer(
             render_seek_bar(frame.buffer_mut(), sb, pos, dur, colors);
             let rx = sb.x + sb.width + 1;
             let mode_pill = format!(" {} ", play_mode_icon(app.playback.play_mode));
+            let vol_prefix = if app.kitty_graphics {
+                "   "
+            } else if app.is_muted() {
+                "✕  "
+            } else {
+                "◁  "
+            };
             let vol_text = if app.is_muted() {
-                "\u{f0581} 静音".to_string()
+                format!("{vol_prefix}静音")
             } else {
                 format!(
-                    "{} {:>3}%",
-                    volume_glyph(app.playback.volume),
+                    "{vol_prefix}{:>3}%",
                     (app.playback.volume * 100.0).round() as u32
                 )
             };
@@ -4371,6 +4397,7 @@ fn render_prototype_footer(
                 } else {
                     Style::default().fg(colors.text_secondary)
                 };
+                let q_label = if app.kitty_graphics { "    " } else { " ≡  " };
                 let right_line = Line::from(vec![
                     Span::styled(remain, Style::default().fg(colors.text_muted)),
                     Span::raw("  "),
@@ -4391,7 +4418,7 @@ fn render_prototype_footer(
                         }),
                     ),
                     Span::raw("  "),
-                    Span::styled(" \u{f0cb8} ", q_style),
+                    Span::styled(q_label, q_style),
                 ]);
                 frame.render_widget(
                     Paragraph::new(right_line),
@@ -5307,7 +5334,7 @@ fn render_queue_modal(frame: &mut Frame<'_>, area: Rect, app: &App, colors: &The
     } else {
         Style::default().bg(colors.surface)
     };
-    let title = format!(" \u{f0cb8} 播放列表 · 共 {} 首 ", app.queue.len());
+    let title = format!(" ≡ 播放列表 · 共 {} 首 ", app.queue.len());
     let mode_badge = format!(
         " {} {} · [Esc] 关闭 ",
         play_mode_icon(app.playback.play_mode),
@@ -5474,8 +5501,8 @@ fn render_help_overlay(frame: &mut Frame<'_>, area: Rect, colors: &ThemeColors) 
             help_entry_line("m / s", "静音 / 切换播放模式", kw, lw, colors),
             Line::from(""),
             help_section_line("页面导航", colors),
-            help_entry_line("1 - 5", "切换主页面（首页～设置）", kw, lw, colors),
-            help_entry_line("o", "弹出 / 关闭播放列表", kw, lw, colors),
+            help_entry_line("1 - 4", "切换首页 / 搜索 / 音乐库 / 设置", kw, lw, colors),
+            help_entry_line("l / o", "全屏歌词 / 弹出播放列表", kw, lw, colors),
             help_entry_line("Tab/S-Tab", "循环切换顶部页面", kw, lw, colors),
             help_entry_line("[ / ]", "切换子页签（歌词页偏移）", kw, lw, colors),
             help_entry_line("< / >", "列表上一页 / 下一页", kw, lw, colors),
@@ -5514,7 +5541,7 @@ fn render_help_overlay(frame: &mut Frame<'_>, area: Rect, colors: &ThemeColors) 
             help_entry_line("← / → / +/-", "快退快进 5 秒 / 音量 ±5%", kw, w, colors),
             help_entry_line("m / s", "静音 / 切换播放模式", kw, w, colors),
             help_section_line("页面导航", colors),
-            help_entry_line("1 - 5 / o", "切换首页～设置 / 弹出播放列表", kw, w, colors),
+            help_entry_line("1 - 4 / l / o", "切主页面 / 歌词 / 弹出播放列表", kw, w, colors),
             help_entry_line("[ / ] / < / >", "切子页签（歌词偏移）/ 翻页", kw, w, colors),
             help_entry_line("/ / q / Q", "搜索 / 隐入后台 / 退出服务", kw, w, colors),
             help_section_line("列表与歌单", colors),
@@ -5670,7 +5697,8 @@ mod tests {
         assert!(wide.home_left.is_some());
         assert!(wide.home_center.is_some());
         assert!(wide.home_right.is_some());
-        assert_eq!(wide.sidebar_items.len(), 5);
+        assert_eq!(wide.sidebar_items.len(), 4);
+        assert_eq!(wide.nav_icon_slots.len(), 4);
         assert!(wide.account_pill.is_some());
 
         // Showing a toast must render inline inside top_bar without shifting main_panel.
@@ -5698,12 +5726,13 @@ mod tests {
         assert!(compact.contains("BILIMUSIC"));
         assert!(!compact.contains("BILIBILIMUSIC"));
         assert!(!compact.contains("哔哩音乐"));
-        assert!(compact.contains("[1首页]"));
-        assert!(compact.contains("[2搜索]"));
-        assert!(compact.contains("[3音乐库]"));
+        // Plan B dynamic pill: active tab (Discover) shows icon + label; inactive tabs show icon only.
+        assert!(compact.contains("⌂首页"));
+        assert!(compact.contains('⌕'));
+        assert!(compact.contains('♫'));
+        assert!(compact.contains('⚙'));
         assert!(!compact.contains("[4播放队列]"));
-        assert!(compact.contains("[4歌词]"));
-        assert!(compact.contains("[5设置]"));
+        assert!(!compact.contains("[4歌词]"));
         assert!(compact.contains("正在播放"));
         assert!(compact.contains("小电视"));
         assert!(compact.contains("16-BIT"));
@@ -5721,6 +5750,7 @@ mod tests {
 
         let regions = compute_layout(Rect::new(0, 0, 120, 30), &app);
         assert!(regions.ctrl_queue.is_some(), "home should expose queue button hitbox");
+        assert!(regions.queue_icon_slot.is_some(), "home should expose queue icon slot");
 
         app.queue_modal_open = true;
         let backend = TestBackend::new(120, 30);
@@ -5735,7 +5765,6 @@ mod tests {
             .map(|c| c.symbol())
             .collect();
         let compact: String = content.chars().filter(|c| !c.is_whitespace()).collect();
-        assert!(content.contains('\u{f0cb8}'));
         assert!(compact.contains("播放列表·共2首"));
         assert!(compact.contains("晴天"));
         assert!(compact.contains("夜曲"));
@@ -5902,7 +5931,7 @@ mod tests {
             assert!(compact.contains(section), "missing help section {section}");
         }
         assert!(compact.contains("n/p"));
-        assert!(compact.contains("1-5"));
+        assert!(compact.contains("1-4"));
         assert!(compact.contains("播放列表"));
         assert!(compact.contains("新建歌单"));
         assert!(compact.contains("收藏合集"));

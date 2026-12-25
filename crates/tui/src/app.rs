@@ -48,11 +48,10 @@ pub enum View {
 }
 
 impl View {
-    pub const ALL: [View; 5] = [
+    pub const ALL: [View; 4] = [
         View::Discover,
         View::Search,
         View::Library,
-        View::Lyrics,
         View::Settings,
     ];
 
@@ -74,9 +73,9 @@ impl View {
             View::Discover => '1',
             View::Search => '2',
             View::Library => '3',
-            View::Lyrics => '4',
-            View::Settings => '5',
-            View::Account => '6',
+            View::Settings => '4',
+            View::Account => '5',
+            View::Lyrics => 'l',
             View::Queue => 'o',
             View::Pages => 'P',
         }
@@ -1570,9 +1569,8 @@ impl App {
             KeyCode::Char('1') => self.switch_view(View::Discover),
             KeyCode::Char('2') => self.switch_view(View::Search),
             KeyCode::Char('3') => self.switch_view(View::Library),
-            KeyCode::Char('4') => self.switch_view(View::Lyrics),
-            KeyCode::Char('5') => self.switch_view(View::Settings),
-            KeyCode::Char('6') => self.switch_view(View::Account),
+            KeyCode::Char('4') => self.switch_view(View::Settings),
+            KeyCode::Char('5') => self.switch_view(View::Account),
             KeyCode::Char('o') => {
                 self.queue_modal_open = !self.queue_modal_open;
                 clamp_selection(&mut self.queue_selected, self.queue.len());
@@ -3478,6 +3476,11 @@ impl App {
                         return Action::None;
                     }
                 }
+                if let Some(r) = regions.home_lyrics_header {
+                    if rect_contains(r, x, y) && self.view == View::Discover {
+                        return self.switch_view(View::Lyrics);
+                    }
+                }
                 if let Some(r) = regions.ctrl_like {
                     if rect_contains(r, x, y) {
                         if let Some(track) = self.playback.current_track.clone() {
@@ -4528,7 +4531,7 @@ mod tests {
         assert_eq!(app.discover_tab, DiscoverTab::RegionRcmd);
 
         assert_eq!(
-            app.handle_key(KeyEvent::new(KeyCode::Char('5'), KeyModifiers::NONE)),
+            app.handle_key(KeyEvent::new(KeyCode::Char('4'), KeyModifiers::NONE)),
             Action::None
         );
         assert_eq!(app.view, View::Settings);
@@ -4544,12 +4547,12 @@ mod tests {
         );
         assert_eq!(app.library_tab, LibraryTab::Collections);
         assert_eq!(
-            app.handle_key(KeyEvent::new(KeyCode::Char('4'), KeyModifiers::NONE)),
+            app.handle_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE)),
             Action::None
         );
         assert_eq!(app.view, View::Lyrics);
         assert_eq!(
-            app.handle_key(KeyEvent::new(KeyCode::Char('6'), KeyModifiers::NONE)),
+            app.handle_key(KeyEvent::new(KeyCode::Char('5'), KeyModifiers::NONE)),
             Action::None
         );
         assert_eq!(app.view, View::Account);
@@ -4682,14 +4685,13 @@ mod tests {
     #[test]
     fn six_item_sidebar_library_subtabs_and_contextual_pages_esc_return() {
         let mut app = App::new(AppConfig::default());
-        assert_eq!(View::ALL.len(), 5);
+        assert_eq!(View::ALL.len(), 4);
         assert_eq!(app.view, View::Discover);
 
-        // Tab cycles through the 5 primary top-bar views.
+        // Tab cycles through the 4 primary top-bar views.
         let expected_cycle = [
             View::Search,
             View::Library,
-            View::Lyrics,
             View::Settings,
             View::Discover,
         ];

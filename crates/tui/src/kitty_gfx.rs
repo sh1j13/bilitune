@@ -12,8 +12,8 @@ use ratatui::style::Color;
 use crate::app::{App, View};
 use crate::cover_art::render_cover_rounded_rect_rgb24;
 use crate::pixel_deck::{
-    DECK_ASPECT_RATIO, KITTY_OUT_H, KITTY_OUT_W, render_bili_tv_logo_kitty_rgba32,
-    render_pixel_deck_kitty_rgba32,
+    DECK_ASPECT_RATIO, KITTY_OUT_H, KITTY_OUT_W, UiIcon, render_bili_tv_logo_kitty_rgba32,
+    render_pixel_deck_kitty_rgba32, render_ui_icon_kitty_rgba32,
 };
 use crate::ui::{MIN_HEIGHT, MIN_WIDTH, compute_layout};
 use crate::visualizer::theme_colors;
@@ -21,6 +21,9 @@ use crate::visualizer::theme_colors;
 const COVER_IMAGE_ID: u32 = 1;
 const DECK_IMAGE_ID: u32 = 2;
 const LOGO_IMAGE_ID: u32 = 3;
+const NAV_ICON_BASE_ID: u32 = 4; // IDs 4, 5, 6, 7 for Home, Search, Library, Settings
+const VOL_ICON_ID: u32 = 8;
+const QUEUE_ICON_ID: u32 = 9;
 const CHUNK_SIZE: usize = 4096;
 const COVER_BASE_H_PX: f32 = 220.0;
 
@@ -175,8 +178,16 @@ fn color_to_rgb_bytes(color: Color) -> [u8; 3] {
     match color {
         Color::Rgb(r, g, b) => [r, g, b],
         Color::Black => [16, 18, 24],
-        Color::DarkGray => [48, 52, 64],
-        _ => [24, 28, 38],
+        Color::DarkGray => [108, 112, 134],
+        Color::Gray => [186, 194, 222],
+        Color::White => [242, 246, 255],
+        Color::Red | Color::LightRed => [243, 139, 168],
+        Color::Green | Color::LightGreen => [166, 227, 161],
+        Color::Yellow | Color::LightYellow => [249, 226, 175],
+        Color::Blue | Color::LightBlue => [137, 180, 250],
+        Color::Magenta | Color::LightMagenta => [245, 194, 231],
+        Color::Cyan | Color::LightCyan => [137, 220, 235],
+        _ => [205, 214, 244],
     }
 }
 
@@ -198,19 +209,43 @@ struct DeckCacheKey {
     theme: ThemePreset,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct IconCacheKey {
+    rect: Rect,
+    icon: UiIcon,
+    fg: [u8; 3],
+}
+
+fn view_to_ui_icon(v: View) -> Option<UiIcon> {
+    match v {
+        View::Discover => Some(UiIcon::Home),
+        View::Search => Some(UiIcon::Search),
+        View::Library => Some(UiIcon::Library),
+        View::Settings => Some(UiIcon::Settings),
+        _ => None,
+    }
+}
+
 /// Manages Kitty Graphics Protocol overlays:
 /// 1. Left-panel rounded mini album cover (`COVER_IMAGE_ID = 1`)
 /// 2. Center-panel 16-bit animated game pixel deck (`DECK_IMAGE_ID = 2`)
 /// 3. Top-bar pixel-art BiliTv mini-logo (`LOGO_IMAGE_ID = 3`)
+/// 4. Font-independent UI icons: 4 top-bar nav icons (`4..=7`), volume (`8`), queue (`9`)
 #[derive(Debug)]
 pub struct KittyOverlayManager {
     enabled: bool,
     cover_visible: bool,
     deck_visible: bool,
     logo_visible: bool,
+    nav_icons_visible: [bool; 4],
+    vol_icon_visible: bool,
+    queue_icon_visible: bool,
     last_cover: Option<CoverCacheKey>,
     last_deck: Option<DeckCacheKey>,
     last_logo: Option<(Rect, ThemePreset)>,
+    last_nav_icons: [Option<IconCacheKey>; 4],
+    last_vol_icon: Option<IconCacheKey>,
+    last_queue_icon: Option<IconCacheKey>,
 }
 
 impl KittyOverlayManager {
@@ -220,9 +255,15 @@ impl KittyOverlayManager {
             cover_visible: false,
             deck_visible: false,
             logo_visible: false,
+            nav_icons_visible: [false; 4],
+            vol_icon_visible: false,
+            queue_icon_visible: false,
             last_cover: None,
             last_deck: None,
             last_logo: None,
+            last_nav_icons: [None, None, None, None],
+            last_vol_icon: None,
+            last_queue_icon: None,
         }
     }
 
@@ -234,15 +275,27 @@ impl KittyOverlayManager {
         if !self.enabled {
             return Ok(());
         }
-        if self.cover_visible || self.deck_visible || self.logo_visible {
+        let any_visible = self.cover_visible
+            || self.deck_visible
+            || self.logo_visible
+            || self.nav_icons_visible.iter().any(|&v| v)
+            || self.vol_icon_visible
+            || self.queue_icon_visible;
+        if any_visible {
             clear_all_kitty_images(out)?;
             out.flush()?;
             self.cover_visible = false;
             self.deck_visible = false;
             self.logo_visible = false;
+            self.nav_icons_visible = [false; 4];
+            self.vol_icon_visible = false;
+            self.queue_icon_visible = false;
             self.last_cover = None;
             self.last_deck = None;
             self.last_logo = None;
+            self.last_nav_icons = [None, None, None, None];
+            self.last_vol_icon = None;
+            self.last_queue_icon = None;
         }
         Ok(())
     }
@@ -268,6 +321,7 @@ impl KittyOverlayManager {
 
         let regions = compute_layout(terminal_area, app);
         let theme = app.active_palette();
+        let colors = theme_colors(theme);
         let cell_aspect = detect_cell_aspect();
         let mut flushed = false;
 
@@ -285,6 +339,93 @@ impl KittyOverlayManager {
             delete_kitty_image(out, LOGO_IMAGE_ID)?;
             self.logo_visible = false;
             self.last_logo = None;
+            flushed = true;
+        }
+
+        // 0b. Top-bar font-independent nav icons (Image IDs 4..=7)
+        for slot_idx in 0..4 {
+            let img_id = NAV_ICON_BASE_ID + slot_idx as u32;
+            if let Some(&(rect, view)) = regions.nav_icon_slots.get(slot_idx) {
+                if let Some(icon) = view_to_ui_icon(view) {
+                    let fg = color_to_rgb_bytes(if app.view == view {
+                        colors.active_fg
+                    } else {
+                        colors.text_secondary
+                    });
+                    let key = IconCacheKey { rect, icon, fg };
+                    if self.last_nav_icons[slot_idx].as_ref() != Some(&key) {
+                        let (iw, ih, rgba) = render_ui_icon_kitty_rgba32(icon, fg);
+                        write_kitty_rgba_image(out, img_id, rect, iw, ih, &rgba)?;
+                        self.nav_icons_visible[slot_idx] = true;
+                        self.last_nav_icons[slot_idx] = Some(key);
+                        flushed = true;
+                    }
+                    continue;
+                }
+            }
+            if self.nav_icons_visible[slot_idx] {
+                delete_kitty_image(out, img_id)?;
+                self.nav_icons_visible[slot_idx] = false;
+                self.last_nav_icons[slot_idx] = None;
+                flushed = true;
+            }
+        }
+
+        // 0c. Font-independent volume & queue icons (Image IDs 8 & 9)
+        if let Some(vol_rect) = regions.vol_icon_slot {
+            let icon = if app.is_muted() {
+                UiIcon::VolumeMute
+            } else if app.playback.volume < 0.45 {
+                UiIcon::VolumeLow
+            } else {
+                UiIcon::VolumeHigh
+            };
+            let fg = color_to_rgb_bytes(if app.is_muted() {
+                colors.warning
+            } else {
+                colors.accent
+            });
+            let key = IconCacheKey {
+                rect: vol_rect,
+                icon,
+                fg,
+            };
+            if self.last_vol_icon.as_ref() != Some(&key) {
+                let (iw, ih, rgba) = render_ui_icon_kitty_rgba32(icon, fg);
+                write_kitty_rgba_image(out, VOL_ICON_ID, vol_rect, iw, ih, &rgba)?;
+                self.vol_icon_visible = true;
+                self.last_vol_icon = Some(key);
+                flushed = true;
+            }
+        } else if self.vol_icon_visible {
+            delete_kitty_image(out, VOL_ICON_ID)?;
+            self.vol_icon_visible = false;
+            self.last_vol_icon = None;
+            flushed = true;
+        }
+
+        if let Some(q_rect) = regions.queue_icon_slot {
+            let fg = color_to_rgb_bytes(if app.queue_modal_open {
+                colors.active_fg
+            } else {
+                colors.text_secondary
+            });
+            let key = IconCacheKey {
+                rect: q_rect,
+                icon: UiIcon::QueueList,
+                fg,
+            };
+            if self.last_queue_icon.as_ref() != Some(&key) {
+                let (iw, ih, rgba) = render_ui_icon_kitty_rgba32(UiIcon::QueueList, fg);
+                write_kitty_rgba_image(out, QUEUE_ICON_ID, q_rect, iw, ih, &rgba)?;
+                self.queue_icon_visible = true;
+                self.last_queue_icon = Some(key);
+                flushed = true;
+            }
+        } else if self.queue_icon_visible {
+            delete_kitty_image(out, QUEUE_ICON_ID)?;
+            self.queue_icon_visible = false;
+            self.last_queue_icon = None;
             flushed = true;
         }
 
