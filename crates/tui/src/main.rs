@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use bilimusic_core::config::AppConfig;
 use bilimusic_core::models::{
-    AuthStatus, BiliCollection, FavFolder, LyricsDocument, PageInfo, Playlist, QrLoginInfo,
-    QrPollStatus, Track, TrackId,
+    AuthStatus, BiliCollection, FavFolder, ListeningStats, LyricsDocument, PageInfo, Playlist,
+    QrLoginInfo, QrPollStatus, Track, TrackId,
 };
 use bilimusic_core::storage::LIKED_PLAYLIST_ID;
 use clap::{Parser, Subcommand};
@@ -103,6 +103,7 @@ enum AsyncResult {
         res: Result<bool, String>,
     },
     HistoryLoaded(Result<Vec<Track>, String>),
+    ListeningStatsLoaded(Result<ListeningStats, String>),
     LyricsLoaded(Result<Option<LyricsDocument>, String>),
     SmsCodeSent {
         req_id: u64,
@@ -527,6 +528,9 @@ async fn run_tui(multi: bool) -> Result<(), String> {
                     }
                     AsyncResult::HistoryLoaded(res) => {
                         app.apply_history(res);
+                    }
+                    AsyncResult::ListeningStatsLoaded(res) => {
+                        app.apply_listening_stats(res);
                     }
                     AsyncResult::LyricsLoaded(res) => match res {
                         Ok(doc) => app.lyrics = doc,
@@ -1155,6 +1159,12 @@ fn dispatch_action(
             tokio::spawn(async move {
                 let res = client.get_history(HISTORY_LIMIT).await;
                 let _ = tx.send(AsyncResult::HistoryLoaded(res));
+            });
+        }
+        Action::LoadListeningStats => {
+            tokio::spawn(async move {
+                let res = client.get_listening_stats().await;
+                let _ = tx.send(AsyncResult::ListeningStatsLoaded(res));
             });
         }
         Action::SetLyricOffset(offset_ms) => {

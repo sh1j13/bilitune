@@ -6,8 +6,9 @@ use bilimusic_core::cache::cover_cache_path;
 use bilimusic_core::config::{AppConfig, XdgPaths};
 use bilimusic_core::lyrics::active_lyric_index;
 use bilimusic_core::models::{
-    AudioQuality, AuthStatus, BiliCollection, DeckStyle, FavFolder, LyricsDocument, PageInfo,
-    PlayMode, PlaybackState, PlaybackStatus, Playlist, QrLoginInfo, QrPollStatus, Track, TrackId,
+    AudioQuality, AuthStatus, BiliCollection, DeckStyle, FavFolder, ListeningRankEntry,
+    ListeningStats, LyricsDocument, PageInfo, PlayMode, PlaybackState, PlaybackStatus, Playlist,
+    QrLoginInfo, QrPollStatus, Track, TrackId,
 };
 use bilimusic_core::storage::LIKED_PLAYLIST_ID;
 use crossterm::event::{
@@ -168,6 +169,31 @@ impl SearchTab {
             SearchTab::Video => SearchTab::Local,
             SearchTab::Playlist => SearchTab::Video,
             SearchTab::Local => SearchTab::Playlist,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RankingTab {
+    #[default]
+    Weekly,
+    AllTime,
+}
+
+impl RankingTab {
+    pub const ALL: [RankingTab; 2] = [RankingTab::Weekly, RankingTab::AllTime];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            RankingTab::Weekly => "最近一周 Top 10",
+            RankingTab::AllTime => "所有时间 Top 100",
+        }
+    }
+
+    pub fn toggle(self) -> Self {
+        match self {
+            RankingTab::Weekly => RankingTab::AllTime,
+            RankingTab::AllTime => RankingTab::Weekly,
         }
     }
 }
@@ -398,6 +424,7 @@ pub enum Action {
     },
     LoadSavedCollections,
     LoadLocalSearchIndex,
+    LoadListeningStats,
     ToggleSaveCollection(BiliCollection),
     RemoveSavedCollection(String),
     ToggleLike(Track),
@@ -527,6 +554,12 @@ pub struct App {
     pub history_selected: usize,
     pub history_loading: bool,
 
+    // Account / personal listening archive & rankings
+    pub ranking_tab: RankingTab,
+    pub listening_stats: ListeningStats,
+    pub listening_stats_loading: bool,
+    pub ranking_selected: usize,
+
     // Saved Collections state
     pub saved_collections: Vec<BiliCollection>,
     pub saved_collection_ids: HashSet<String>,
@@ -639,6 +672,10 @@ impl App {
             history_tracks: Vec::new(),
             history_selected: 0,
             history_loading: false,
+            ranking_tab: RankingTab::Weekly,
+            listening_stats: ListeningStats::default(),
+            listening_stats_loading: false,
+            ranking_selected: 0,
             saved_collections: Vec::new(),
             saved_collection_ids: HashSet::new(),
             saved_collection_selected: 0,
@@ -1252,6 +1289,25 @@ impl App {
         }
     }
 
+    pub fn active_ranking_entries(&self) -> &[ListeningRankEntry] {
+        match self.ranking_tab {
+            RankingTab::Weekly => &self.listening_stats.weekly_top,
+            RankingTab::AllTime => &self.listening_stats.all_time_top,
+        }
+    }
+
+    pub fn apply_listening_stats(&mut self, res: Result<ListeningStats, String>) {
+        self.listening_stats_loading = false;
+        match res {
+            Ok(stats) => {
+                self.listening_stats = stats;
+                let len = self.active_ranking_entries().len();
+                clamp_selection(&mut self.ranking_selected, len);
+            }
+            Err(err) => self.set_toast(err, true),
+        }
+    }
+
     pub fn apply_history(&mut self, res: Result<Vec<Track>, String>) {
         self.history_loading = false;
         match res {
@@ -1480,6 +1536,10 @@ impl App {
                     Action::LoadSavedCollections
                 }
             },
+            View::Account => {
+                self.listening_stats_loading = true;
+                Action::LoadListeningStats
+            }
             _ => Action::None,
         }
     }
@@ -1808,6 +1868,11 @@ impl App {
                 }
                 View::Search => self.switch_search_tab(self.search_tab.next()),
                 View::Library => self.switch_library_tab(self.library_tab.next()),
+                View::Account => {
+                    self.ranking_tab = self.ranking_tab.toggle();
+                    self.ranking_selected = 0;
+                    Action::None
+                }
                 _ => Action::None,
             },
             KeyCode::Char('[') => match self.view {
@@ -1818,6 +1883,11 @@ impl App {
                 }
                 View::Search => self.switch_search_tab(self.search_tab.prev()),
                 View::Library => self.switch_library_tab(self.library_tab.prev()),
+                View::Account => {
+                    self.ranking_tab = self.ranking_tab.toggle();
+                    self.ranking_selected = 0;
+                    Action::None
+                }
                 _ => Action::None,
             },
             KeyCode::PageDown => self.paginate_next(),
@@ -2681,7 +2751,10 @@ impl App {
                     self.lyrics_cursor = Some(next);
                 }
             }
-            View::Account => {}
+            View::Account => {
+                let len = self.active_ranking_entries().len();
+                step_index(&mut self.ranking_selected, len, delta);
+            }
         }
     }
 
@@ -2757,7 +2830,12 @@ impl App {
                     }
                 }
             },
-            View::Account | View::Settings | View::Lyrics => self.playback.current_track.clone(),
+            View::Account => self
+                .active_ranking_entries()
+                .get(self.ranking_selected)
+                .map(|e| e.track.clone())
+                .or_else(|| self.playback.current_track.clone()),
+            View::Settings | View::Lyrics => self.playback.current_track.clone(),
         }
     }
 
@@ -2967,6 +3045,10 @@ impl App {
                     Action::LoadSavedCollections
                 }
             },
+            View::Account => {
+                self.listening_stats_loading = true;
+                Action::LoadListeningStats
+            }
             _ => Action::None,
         }
     }
@@ -3203,7 +3285,15 @@ impl App {
                 }
             },
             View::Account => {
-                if !self.auth_status.logged_in {
+                let entries = self.active_ranking_entries();
+                if !entries.is_empty() {
+                    let tracks: Vec<Track> = entries.iter().map(|e| e.track.clone()).collect();
+                    let start_index = self.ranking_selected.min(tracks.len() - 1);
+                    Action::PlayTracks {
+                        tracks,
+                        start_index,
+                    }
+                } else if !self.auth_status.logged_in {
                     self.open_qr_modal()
                 } else {
                     Action::None
@@ -3632,6 +3722,16 @@ impl App {
                     }
                 }
 
+                for (rect, tab) in &regions.ranking_tab_hits {
+                    if rect_contains(*rect, x, y) && self.view == View::Account {
+                        if self.ranking_tab != *tab {
+                            self.ranking_tab = *tab;
+                            self.ranking_selected = 0;
+                        }
+                        return Action::None;
+                    }
+                }
+
                 if let Some(seek_rect) = regions.seek_bar {
                     if rect_contains(seek_rect, x, y) {
                         self.last_seek_drag = Some(Instant::now());
@@ -3739,7 +3839,8 @@ impl App {
                 }
             },
             View::Settings => SettingsField::ALL.len(),
-            View::Account | View::Lyrics => 0,
+            View::Account => self.active_ranking_entries().len(),
+            View::Lyrics => 0,
         }
     }
 
@@ -3799,7 +3900,8 @@ impl App {
                 }
             },
             View::Settings => self.settings_selected,
-            View::Account | View::Lyrics => 0,
+            View::Account => self.ranking_selected,
+            View::Lyrics => 0,
         }
     }
 
@@ -3859,7 +3961,8 @@ impl App {
                 }
             },
             View::Settings => self.settings_selected = idx,
-            View::Account | View::Lyrics => {}
+            View::Account => self.ranking_selected = idx,
+            View::Lyrics => {}
         }
     }
 
@@ -4664,7 +4767,7 @@ mod tests {
         assert_eq!(app.view, View::Lyrics);
         assert_eq!(
             app.handle_key(KeyEvent::new(KeyCode::Char('5'), KeyModifiers::NONE)),
-            Action::None
+            Action::LoadListeningStats
         );
         assert_eq!(app.view, View::Account);
 

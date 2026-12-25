@@ -16,9 +16,9 @@ use bilimusic_core::config::{AppConfig, XdgPaths};
 use bilimusic_core::error::{BiliError, Result};
 use bilimusic_core::lyrics::LyricsService;
 use bilimusic_core::models::{
-    AudioQuality, AuthStatus, BiliCollection, FavFolder, LyricsDocument, PageInfo, PlayMode,
-    PlaybackState, PlaybackStatus, Playlist, QrLoginInfo, QrPollStatus, QueueSnapshot, Track,
-    VisualizerFrame,
+    AudioQuality, AuthStatus, BiliCollection, FavFolder, ListeningStats, LyricsDocument, PageInfo,
+    PlayMode, PlaybackState, PlaybackStatus, Playlist, QrLoginInfo, QrPollStatus, QueueSnapshot,
+    Track, VisualizerFrame,
 };
 use bilimusic_core::storage::LibraryStore;
 use tokio::sync::{Notify, broadcast, watch};
@@ -321,9 +321,71 @@ struct SharedState {
     roaming_seen: HashSet<String>,
     roaming_seen_order: VecDeque<String>,
     playing_since: Option<Instant>,
+    listen_track: Option<Track>,
+    listen_accum_ms: u64,
+    listen_segment_start: Option<Instant>,
     preferred_quality: AudioQuality,
     pending_resume_position_ms: Option<(u64, u64)>,
     buffering_seq: u64,
+}
+
+const MIN_EFFECTIVE_LISTEN_MS: u64 = 30_000;
+
+impl SharedState {
+    fn start_listening_segment(&mut self) {
+        if self.listen_track.is_none() {
+            self.listen_track = self.playback.current_track.clone();
+        }
+        if self.listen_segment_start.is_none() && self.listen_track.is_some() {
+            self.listen_segment_start = Some(Instant::now());
+        }
+    }
+
+    fn pause_listening_segment(&mut self) {
+        if let Some(t0) = self.listen_segment_start.take() {
+            self.listen_accum_ms = self
+                .listen_accum_ms
+                .saturating_add(t0.elapsed().as_millis() as u64);
+        }
+    }
+
+    fn live_listening_ms(&self) -> u64 {
+        let extra = self
+            .listen_segment_start
+            .map(|t0| t0.elapsed().as_millis() as u64)
+            .unwrap_or(0);
+        self.listen_accum_ms.saturating_add(extra)
+    }
+
+    fn take_qualified_listening_session(&mut self, completed_eos: bool) -> Option<(Track, u64)> {
+        self.pause_listening_segment();
+        let track = self.listen_track.take()?;
+        let listened_ms = std::mem::take(&mut self.listen_accum_ms);
+        let short_track_ok = track.duration_secs > 0
+            && track.duration_secs < 60
+            && listened_ms >= track.duration_secs.saturating_mul(500);
+        let qualified = listened_ms >= MIN_EFFECTIVE_LISTEN_MS
+            || (completed_eos && listened_ms >= 5_000)
+            || short_track_ok;
+        qualified.then_some((track, listened_ms))
+    }
+}
+
+fn commit_listening_session_nonfatal(
+    store: &Arc<Mutex<LibraryStore>>,
+    session: Option<(Track, u64)>,
+) {
+    let Some((track, listened_ms)) = session else {
+        return;
+    };
+    if let Err(err) = lock_unpoisoned(store).record_play_event_now(&track, listened_ms) {
+        tracing::warn!(
+            error = %err,
+            bvid = %track.id.bvid,
+            listened_ms,
+            "failed to record play_event"
+        );
+    }
 }
 
 #[derive(Clone)]
@@ -557,6 +619,9 @@ impl PlayerService {
                 roaming_seen: HashSet::new(),
                 roaming_seen_order: VecDeque::new(),
                 playing_since: None,
+                listen_track: None,
+                listen_accum_ms: 0,
+                listen_segment_start: None,
                 preferred_quality,
                 pending_resume_position_ms: None,
                 buffering_seq: 0,
@@ -860,8 +925,9 @@ impl PlayerService {
             let _engine_guard = lock_unpoisoned(&self.engine_op_lock);
             let generation = bump_generation(&self.play_generation, &self.cancel_notify);
 
-            let snapshot = {
+            let (snapshot, finished_session) = {
                 let mut st = lock_unpoisoned(&self.shared);
+                let finished_session = st.take_qualified_listening_session(false);
                 st.desired_playing = true;
                 st.loaded_generation = None;
                 st.recovery_attempts = 0;
@@ -880,8 +946,9 @@ impl PlayerService {
                 st.playback.position_ms = 0;
                 st.playback.duration_ms = track.duration_secs.saturating_mul(1000);
                 st.playback.error_message = None;
-                st.playback.clone()
+                (st.playback.clone(), finished_session)
             };
+            commit_listening_session_nonfatal(&self.store, finished_session);
 
             let _ = self.engine.stop();
             (generation, snapshot)
@@ -1076,6 +1143,7 @@ impl PlayerService {
             bump_generation(&self.play_generation, &self.cancel_notify);
             let _ = self.engine.stop();
             let mut st = lock_unpoisoned(&self.shared);
+            let finished = st.take_qualified_listening_session(false);
             st.queue.clear();
             st.desired_playing = false;
             st.loaded_generation = None;
@@ -1096,7 +1164,10 @@ impl PlayerService {
             st.playback.position_ms = 0;
             st.playback.duration_ms = 0;
             st.playback.error_message = None;
-            st.playback.clone()
+            let snap = st.playback.clone();
+            drop(st);
+            commit_listening_session_nonfatal(&self.store, finished);
+            snap
         };
         self.persist_queue_snapshot();
         self.emit_queue_changed();
@@ -1159,6 +1230,7 @@ impl PlayerService {
                 let mut st = lock_unpoisoned(&self.shared);
                 st.desired_playing = true;
                 st.playing_since = Some(Instant::now());
+                st.start_listening_segment();
                 st.playback.status = PlaybackStatus::Playing;
                 st.playback.position_ms = live_pos;
                 st.playback.error_message = None;
@@ -1202,6 +1274,7 @@ impl PlayerService {
                     let mut st = lock_unpoisoned(&self.shared);
                     st.desired_playing = false;
                     st.playing_since = None;
+                    st.pause_listening_segment();
                     st.buffering_seq = st.buffering_seq.wrapping_add(1);
                     st.playback.status = PlaybackStatus::Paused;
                     st.playback.position_ms = pos;
@@ -1225,8 +1298,9 @@ impl PlayerService {
             let _engine_guard = lock_unpoisoned(&self.engine_op_lock);
             bump_generation(&self.play_generation, &self.cancel_notify);
             let stop_res = self.engine.stop();
-            let snapshot = {
+            let (snapshot, finished) = {
                 let mut st = lock_unpoisoned(&self.shared);
+                let finished = st.take_qualified_listening_session(false);
                 st.desired_playing = false;
                 st.loaded_generation = None;
                 st.recovery_attempts = 0;
@@ -1239,8 +1313,9 @@ impl PlayerService {
                 st.playback.status = PlaybackStatus::Idle;
                 st.playback.position_ms = 0;
                 st.playback.error_message = None;
-                st.playback.clone()
+                (st.playback.clone(), finished)
             };
+            commit_listening_session_nonfatal(&self.store, finished);
             (stop_res, snapshot)
         };
         self.persist_queue_snapshot();
@@ -1256,8 +1331,9 @@ impl PlayerService {
             // before stopping the engine and resetting playback state.
             self.persist_queue_snapshot();
             let stop_res = self.engine.stop();
-            let snapshot = {
+            let (snapshot, finished) = {
                 let mut st = lock_unpoisoned(&self.shared);
+                let finished = st.take_qualified_listening_session(false);
                 st.desired_playing = false;
                 st.loaded_generation = None;
                 st.recovery_attempts = 0;
@@ -1270,8 +1346,9 @@ impl PlayerService {
                 st.playback.status = PlaybackStatus::Idle;
                 st.playback.position_ms = 0;
                 st.playback.error_message = None;
-                st.playback.clone()
+                (st.playback.clone(), finished)
             };
+            commit_listening_session_nonfatal(&self.store, finished);
             (stop_res, snapshot)
         };
         self.emit(DaemonEvent::StateChanged(snapshot));
@@ -1357,6 +1434,11 @@ impl PlayerService {
                 };
                 if !can_handle || queue_empty {
                     return;
+                }
+                {
+                    let finished = lock_unpoisoned(&self.shared)
+                        .take_qualified_listening_session(true);
+                    commit_listening_session_nonfatal(&self.store, finished);
                 }
                 if let Some(next_idx) = self.next_index_on_eos() {
                     if let Some(cur) = self.current_index() {
@@ -1536,6 +1618,7 @@ impl PlayerService {
                             st.desired_playing && st.playback.status != PlaybackStatus::Paused;
                         st.playback.status = PlaybackStatus::Buffering;
                         st.playing_since = None;
+                        st.pause_listening_segment();
                         st.buffering_seq = st.buffering_seq.wrapping_add(1);
                         if should_watch {
                             watchdog_seq = Some(st.buffering_seq);
@@ -1548,7 +1631,8 @@ impl PlayerService {
                         if st.desired_playing {
                             st.playback.status = PlaybackStatus::Playing;
                             st.playing_since = Some(Instant::now());
-                        st.consecutive_error_skips = 0;
+                            st.start_listening_segment();
+                            st.consecutive_error_skips = 0;
                         } else {
                             st.playback.status = PlaybackStatus::Paused;
                         }
@@ -1614,6 +1698,7 @@ impl PlayerService {
                             return;
                         }
                         st.playing_since = Some(Instant::now());
+                        st.start_listening_segment();
                         st.consecutive_error_skips = 0;
                         if st.playback.status == PlaybackStatus::Buffering {
                             st.buffering_seq = st.buffering_seq.wrapping_add(1);
@@ -1634,6 +1719,7 @@ impl PlayerService {
                         st.playback.error_message = None;
                     } else {
                         st.playing_since = None;
+                        st.pause_listening_segment();
                         if st.playback.status == PlaybackStatus::Buffering
                             && new_status != PlaybackStatus::Buffering
                         {
@@ -1932,6 +2018,13 @@ impl PlayerService {
 
     pub fn get_history(&self, limit: usize) -> Result<Vec<Track>> {
         lock_unpoisoned(&self.store).get_history(limit)
+    }
+
+    pub fn get_listening_stats(&self) -> Result<ListeningStats> {
+        let mut stats = lock_unpoisoned(&self.store).get_listening_stats_now()?;
+        let live_ms = lock_unpoisoned(&self.shared).live_listening_ms();
+        stats.total_listened_ms = stats.total_listened_ms.saturating_add(live_ms);
+        Ok(stats)
     }
 
     pub fn set_lyric_offset(&mut self, offset_ms: i64) -> Result<()> {

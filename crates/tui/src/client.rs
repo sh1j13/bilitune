@@ -4,8 +4,9 @@ use std::time::{Duration, Instant};
 
 use bilimusic_core::config::AppConfig;
 use bilimusic_core::models::{
-    AuthStatus, BiliCollection, FavFolder, LyricsDocument, PageInfo, PlayMode, PlaybackState,
-    Playlist, QrLoginInfo, QrPollStatus, Track, VisualizerFrame as VisualizerFrameModel,
+    AuthStatus, BiliCollection, FavFolder, ListeningStats, LyricsDocument, PageInfo, PlayMode,
+    PlaybackState, Playlist, QrLoginInfo, QrPollStatus, Track,
+    VisualizerFrame as VisualizerFrameModel,
 };
 use futures_lite::StreamExt;
 use serde::{Deserialize, Serialize};
@@ -110,6 +111,7 @@ pub trait Control1 {
     fn remove_from_playlist(&self, playlist_id: i64, bvid: &str, cid: &str) -> zbus::Result<bool>;
     fn toggle_like(&self, track_json: &str) -> zbus::Result<bool>;
     fn get_history(&self, limit: u32) -> zbus::Result<String>;
+    fn get_listening_stats(&self) -> zbus::Result<String>;
     fn get_lyrics(&self) -> zbus::Result<String>;
     fn set_lyric_offset(&self, offset_ms: i64) -> zbus::Result<()>;
     fn start_sms_login(&self, country_cid: &str, phone: &str) -> zbus::Result<String>;
@@ -661,6 +663,15 @@ impl DaemonClient {
             .await
             .map_err(|err| format!("获取最近播放失败：{err}"))?;
         serde_json::from_str(&json).map_err(|err| format!("历史记录解析失败：{err}"))
+    }
+
+    pub async fn get_listening_stats(&self) -> Result<ListeningStats, String> {
+        let json = self
+            .proxy
+            .get_listening_stats()
+            .await
+            .map_err(|err| format!("获取听歌排行失败：{err}"))?;
+        serde_json::from_str(&json).map_err(|err| format!("听歌排行解析失败：{err}"))
     }
 
     pub async fn get_lyrics(&self) -> Result<Option<LyricsDocument>, String> {

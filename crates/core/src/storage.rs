@@ -5,12 +5,37 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 use crate::error::{BiliError, Result};
-use crate::models::{BiliCollection, PlayMode, Playlist, QueueSnapshot, Track};
+use crate::models::{
+    AnnualTag, BiliCollection, ListeningRankEntry, ListeningStats, PlayMode, Playlist,
+    QueueSnapshot, Track,
+};
 
 pub const LIKED_PLAYLIST_ID: i64 = 1;
 const BUILTIN_LIKED_NAME: &str = "我喜欢的";
 const HISTORY_MAX_ENTRIES: usize = 500;
-const SCHEMA_VERSION: i64 = 2;
+const WEEKLY_WINDOW_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+const WEEKLY_TOP_LIMIT: usize = 10;
+const ALL_TIME_TOP_LIMIT: usize = 100;
+const SCHEMA_VERSION: i64 = 3;
+
+const SCHEMA_V3: &str = "
+CREATE TABLE IF NOT EXISTS play_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    bvid TEXT NOT NULL,
+    cid TEXT NOT NULL,
+    track_json TEXT NOT NULL,
+    artist_name TEXT NOT NULL DEFAULT '',
+    played_at_ms INTEGER NOT NULL,
+    listened_ms INTEGER NOT NULL,
+    local_hour INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_play_events_played_at
+    ON play_events (played_at_ms DESC);
+
+CREATE INDEX IF NOT EXISTS idx_play_events_track
+    ON play_events (bvid, cid);
+";
 
 const SCHEMA_V2: &str = "
 CREATE TABLE IF NOT EXISTS saved_collections (
@@ -457,6 +482,260 @@ impl LibraryStore {
         Ok(tracks)
     }
 
+    pub fn record_play_event_now(&self, track: &Track, listened_ms: u64) -> Result<()> {
+        let local_hour: i64 = self
+            .conn
+            .query_row(
+                "SELECT CAST(strftime('%H', 'now', 'localtime') AS INTEGER)",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap_or(0);
+        self.record_play_event(track, listened_ms, now_ms(), local_hour.rem_euclid(24) as u8)
+    }
+
+    pub fn get_listening_stats_now(&self) -> Result<ListeningStats> {
+        self.get_listening_stats(now_ms())
+    }
+
+    pub fn record_play_event(
+        &self,
+        track: &Track,
+        listened_ms: u64,
+        played_at_ms: i64,
+        local_hour: u8,
+    ) -> Result<()> {
+        let track_json = encode_track(track)?;
+        let artist_name = track.artist.name.trim();
+        let tx = self.immediate_tx()?;
+        tx.execute(
+            "INSERT INTO play_events (bvid, cid, track_json, artist_name, played_at_ms, listened_ms, local_hour)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                &track.id.bvid,
+                &track.id.cid,
+                track_json,
+                artist_name,
+                played_at_ms,
+                i64::try_from(listened_ms).unwrap_or(i64::MAX),
+                i64::from(local_hour % 24),
+            ],
+        )
+        .map_err(sqlite_err)?;
+        tx.commit().map_err(sqlite_err)?;
+        Ok(())
+    }
+
+    pub fn get_listening_stats(&self, now_ms_val: i64) -> Result<ListeningStats> {
+        let (total_listened_ms, total_plays, unique_tracks): (u64, u64, u64) = self
+            .conn
+            .query_row(
+                "SELECT
+                    COALESCE(SUM(listened_ms), 0),
+                    COUNT(*),
+                    COUNT(DISTINCT bvid || ':' || cid)
+                 FROM play_events",
+                [],
+                |row| {
+                    let ms: i64 = row.get(0)?;
+                    let plays: i64 = row.get(1)?;
+                    let uniq: i64 = row.get(2)?;
+                    Ok((
+                        u64::try_from(ms).unwrap_or(0),
+                        u64::try_from(plays).unwrap_or(0),
+                        u64::try_from(uniq).unwrap_or(0),
+                    ))
+                },
+            )
+            .map_err(sqlite_err)?;
+
+        let since_ms = now_ms_val.saturating_sub(WEEKLY_WINDOW_MS);
+        let weekly_top = self.query_rank_entries(Some(since_ms), WEEKLY_TOP_LIMIT)?;
+        let all_time_top = self.query_rank_entries(None, ALL_TIME_TOP_LIMIT)?;
+        let annual_tags = self.compute_annual_tags(
+            total_listened_ms,
+            total_plays,
+            unique_tracks,
+            &all_time_top,
+        )?;
+
+        Ok(ListeningStats {
+            total_listened_ms,
+            total_plays,
+            unique_tracks,
+            weekly_top,
+            all_time_top,
+            annual_tags,
+        })
+    }
+
+    fn query_rank_entries(
+        &self,
+        since_ms: Option<i64>,
+        limit: usize,
+    ) -> Result<Vec<ListeningRankEntry>> {
+        let sql = if since_ms.is_some() {
+            "SELECT
+                (SELECT pe2.track_json FROM play_events pe2
+                 WHERE pe2.bvid = pe.bvid AND pe2.cid = pe.cid
+                 ORDER BY pe2.played_at_ms DESC, pe2.id DESC LIMIT 1) AS latest_track,
+                COUNT(*) AS play_count,
+                COALESCE(SUM(pe.listened_ms), 0) AS total_ms
+             FROM play_events pe
+             WHERE pe.played_at_ms >= ?1
+             GROUP BY pe.bvid, pe.cid
+             ORDER BY play_count DESC, total_ms DESC, MAX(pe.played_at_ms) DESC
+             LIMIT ?2"
+        } else {
+            "SELECT
+                (SELECT pe2.track_json FROM play_events pe2
+                 WHERE pe2.bvid = pe.bvid AND pe2.cid = pe.cid
+                 ORDER BY pe2.played_at_ms DESC, pe2.id DESC LIMIT 1) AS latest_track,
+                COUNT(*) AS play_count,
+                COALESCE(SUM(pe.listened_ms), 0) AS total_ms
+             FROM play_events pe
+             GROUP BY pe.bvid, pe.cid
+             ORDER BY play_count DESC, total_ms DESC, MAX(pe.played_at_ms) DESC
+             LIMIT ?1"
+        };
+
+        let parse_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<(String, i64, i64)> {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        };
+        let mut stmt = self.conn.prepare(sql).map_err(sqlite_err)?;
+        let lim = i64::try_from(limit).unwrap_or(100);
+        let rows = if let Some(since) = since_ms {
+            stmt.query_map(params![since, lim], parse_row)
+                .map_err(sqlite_err)?
+        } else {
+            stmt.query_map(params![lim], parse_row)
+                .map_err(sqlite_err)?
+        };
+
+        let mut out = Vec::new();
+        for row in rows {
+            let (track_json, plays, ms) = row.map_err(sqlite_err)?;
+            out.push(ListeningRankEntry {
+                track: decode_track(&track_json)?,
+                play_count: u64::try_from(plays).unwrap_or(0),
+                total_listened_ms: u64::try_from(ms).unwrap_or(0),
+            });
+        }
+        Ok(out)
+    }
+
+    fn compute_annual_tags(
+        &self,
+        total_listened_ms: u64,
+        total_plays: u64,
+        unique_tracks: u64,
+        all_time_top: &[ListeningRankEntry],
+    ) -> Result<Vec<AnnualTag>> {
+        if total_plays == 0 {
+            return Ok(Vec::new());
+        }
+        let mut tags = Vec::with_capacity(4);
+
+        // 1. Listening time-of-day tag
+        let mut bucket_counts = [0u64; 4]; // 0: 深夜(0-4), 1: 早晨(5-10), 2: 午后(11-17), 3: 夜晚(18-23)
+        let mut stmt = self
+            .conn
+            .prepare("SELECT local_hour, COUNT(*) FROM play_events GROUP BY local_hour")
+            .map_err(sqlite_err)?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))
+            .map_err(sqlite_err)?;
+        for row in rows {
+            let (h, cnt) = row.map_err(sqlite_err)?;
+            let idx = match h.rem_euclid(24) {
+                0..=4 => 0,
+                5..=10 => 1,
+                11..=17 => 2,
+                _ => 3,
+            };
+            bucket_counts[idx] += u64::try_from(cnt).unwrap_or(0);
+        }
+        let best_bucket = bucket_counts
+            .iter()
+            .enumerate()
+            .max_by_key(|&(_, &c)| c)
+            .map(|(i, _)| i)
+            .unwrap_or(3);
+        let time_label = match best_bucket {
+            0 => "深夜循环派",
+            1 => "早安元气党",
+            2 => "午后摸鱼听众",
+            _ => "夜幕沉浸派",
+        };
+        tags.push(AnnualTag {
+            label: time_label.into(),
+            category: "time".into(),
+        });
+
+        // 2. Listening habit tag
+        if total_plays >= 3 {
+            let top1_plays = all_time_top.first().map(|e| e.play_count).unwrap_or(0);
+            let habit_label = if top1_plays.saturating_mul(100) / total_plays >= 30 {
+                "单曲循环死忠粉"
+            } else if unique_tracks.saturating_mul(100) / total_plays >= 70 {
+                "宝藏音乐探索家"
+            } else {
+                "品味专一听众"
+            };
+            tags.push(AnnualTag {
+                label: habit_label.into(),
+                category: "habit".into(),
+            });
+        }
+
+        // 3. Favorite artist / UP tag
+        let top_artist: Option<(String, i64)> = self
+            .conn
+            .query_row(
+                "SELECT artist_name, COUNT(*) AS cnt
+                 FROM play_events
+                 WHERE TRIM(artist_name) != ''
+                 GROUP BY artist_name
+                 ORDER BY cnt DESC, SUM(listened_ms) DESC
+                 LIMIT 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(sqlite_err)?;
+        if let Some((artist, cnt)) = top_artist {
+            if cnt >= 2 {
+                let short: String = artist.chars().take(8).collect();
+                tags.push(AnnualTag {
+                    label: format!("{short}头号粉丝"),
+                    category: "artist".into(),
+                });
+            }
+        }
+
+        // 4. Total listening hours milestone tag
+        let hours = total_listened_ms / 3_600_000;
+        let milestone_label = if hours >= 50 {
+            "年度耳机焊死达人"
+        } else if hours >= 10 {
+            "重度音乐依赖"
+        } else if hours >= 1 {
+            "旋律常客"
+        } else {
+            "初入乐海"
+        };
+        tags.push(AnnualTag {
+            label: milestone_label.into(),
+            category: "milestone".into(),
+        });
+
+        Ok(tags)
+    }
+
     pub fn save_queue_snapshot(&self, snapshot: &QueueSnapshot) -> Result<()> {
         let current_index = match snapshot.current_index {
             Some(idx) => Some(
@@ -620,8 +899,17 @@ impl LibraryStore {
             .map_err(sqlite_err)?;
         }
 
-        if current_version < SCHEMA_VERSION {
+        if current_version < 2 {
             tx.execute_batch(SCHEMA_V2).map_err(sqlite_err)?;
+            tx.execute(
+                "INSERT OR IGNORE INTO schema_migrations (version, applied_at_ms) VALUES (2, ?1)",
+                params![now_ms()],
+            )
+            .map_err(sqlite_err)?;
+        }
+
+        if current_version < SCHEMA_VERSION {
+            tx.execute_batch(SCHEMA_V3).map_err(sqlite_err)?;
             tx.execute(
                 "INSERT OR IGNORE INTO schema_migrations (version, applied_at_ms) VALUES (?1, ?2)",
                 params![SCHEMA_VERSION, now_ms()],
@@ -1085,5 +1373,49 @@ mod tests {
         assert!(store.toggle_saved_collection(&col).unwrap());
         assert!(store.remove_saved_collection("season:42").unwrap());
         assert!(store.list_saved_collections().unwrap().is_empty());
+    }
+
+    #[test]
+    fn listening_stats_aggregates_weekly_all_time_and_annual_tags() {
+        let store = LibraryStore::open_in_memory().unwrap();
+        let now = 1_800_000_000_000i64;
+        let ten_days_ago = now - 10 * 24 * 60 * 60 * 1000;
+        let one_day_ago = now - 24 * 60 * 60 * 1000;
+
+        let t1 = make_track("BV1top", "1", "最爱单曲");
+        let t2 = make_track("BV1old", "2", "十天前的老歌");
+
+        // 3 recent plays of t1 at 2 AM (深夜)
+        for i in 0..3 {
+            store
+                .record_play_event(&t1, 1_500_000, one_day_ago + i * 1000, 2)
+                .unwrap();
+        }
+        // 4 old plays of t2 (outside 7-day window, but #1 all-time!)
+        for i in 0..4 {
+            store
+                .record_play_event(&t2, 60_000, ten_days_ago + i * 1000, 2)
+                .unwrap();
+        }
+
+        let stats = store.get_listening_stats(now).unwrap();
+        assert_eq!(stats.total_plays, 7);
+        assert_eq!(stats.unique_tracks, 2);
+        assert_eq!(stats.total_listened_ms, 3 * 1_500_000 + 4 * 60_000);
+        // Weekly top should only contain t1 (3 plays)
+        assert_eq!(stats.weekly_top.len(), 1);
+        assert_eq!(stats.weekly_top[0].track.id, t1.id);
+        assert_eq!(stats.weekly_top[0].play_count, 3);
+        // All-time top has t2 (4 plays) first, then t1 (3 plays)
+        assert_eq!(stats.all_time_top.len(), 2);
+        assert_eq!(stats.all_time_top[0].track.id, t2.id);
+        assert_eq!(stats.all_time_top[0].play_count, 4);
+        assert_eq!(stats.all_time_top[1].track.id, t1.id);
+        assert_eq!(stats.all_time_top[1].play_count, 3);
+        // Annual tags: 深夜循环派 + 单曲循环死忠粉 + artist fan + 旋律常客 (>1h)
+        let labels: Vec<&str> = stats.annual_tags.iter().map(|t| t.label.as_str()).collect();
+        assert!(labels.contains(&"深夜循环派"), "tags: {labels:?}");
+        assert!(labels.contains(&"单曲循环死忠粉"), "tags: {labels:?}");
+        assert!(labels.contains(&"旋律常客"), "tags: {labels:?}");
     }
 }

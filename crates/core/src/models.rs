@@ -313,6 +313,29 @@ pub struct FavFolder {
     pub is_season: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListeningRankEntry {
+    pub track: Track,
+    pub play_count: u64,
+    pub total_listened_ms: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AnnualTag {
+    pub label: String,
+    pub category: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListeningStats {
+    pub total_listened_ms: u64,
+    pub total_plays: u64,
+    pub unique_tracks: u64,
+    pub weekly_top: Vec<ListeningRankEntry>,
+    pub all_time_top: Vec<ListeningRankEntry>,
+    pub annual_tags: Vec<AnnualTag>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

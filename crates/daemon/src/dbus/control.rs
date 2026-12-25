@@ -499,6 +499,16 @@ impl Control1 {
         to_json(&tracks)
     }
 
+    async fn get_listening_stats(&self) -> fdo::Result<String> {
+        let stats = self
+            .player
+            .lock()
+            .await
+            .get_listening_stats()
+            .map_err(map_bili_error)?;
+        to_json(&stats)
+    }
+
     async fn get_lyrics(&self) -> fdo::Result<String> {
         let lyrics = self.player.lock().await.current_lyrics();
         to_json(&lyrics)

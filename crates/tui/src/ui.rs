@@ -12,8 +12,8 @@ use ratatui::widgets::{Block, BorderType, Borders, Clear, List, ListItem, Paragr
 
 use crate::app::{
     AddToPlaylistModalState, App, DiscoverTab, LibraryTab, LocalSearchSource,
-    NewPlaylistModalState, PlaylistPickerMode, RenamePlaylistModalState, SearchTab, SettingsField,
-    SmsModalState, SmsStep, View, format_offset_ms,
+    NewPlaylistModalState, PlaylistPickerMode, RankingTab, RenamePlaylistModalState, SearchTab,
+    SettingsField, SmsModalState, SmsStep, View, format_offset_ms,
 };
 use crate::cover_art::{render_cover_halfblock, render_cover_placeholder};
 use crate::kitty_gfx::fit_centered_rect;
@@ -61,6 +61,8 @@ pub struct LayoutRegions {
     pub deck_tab_hits: Vec<(Rect, DeckStyle)>,
     pub search_tab_hits: Vec<(Rect, SearchTab)>,
     pub library_tab_hits: Vec<(Rect, LibraryTab)>,
+    pub ranking_tab_hits: Vec<(Rect, RankingTab)>,
+    pub account_left: Option<Rect>,
     pub table_header: Option<Rect>,
     pub main_list: Rect,
     pub list_footer: Option<Rect>,
@@ -625,13 +627,80 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
                 regions.main_list = main_inner;
             }
             View::Account => {
-                if main_inner.height >= 3 {
-                    let chunks = Layout::default()
+                if main_inner.height >= 4 {
+                    let has_gap = main_inner.height >= 8;
+                    let mut vcs = vec![Constraint::Length(1)];
+                    if has_gap {
+                        vcs.push(Constraint::Length(1));
+                    }
+                    let body_i = vcs.len();
+                    vcs.push(Constraint::Min(1));
+                    let vchunks = Layout::default()
                         .direction(Direction::Vertical)
-                        .constraints([Constraint::Length(1), Constraint::Min(1)])
+                        .constraints(vcs)
                         .split(main_inner);
-                    regions.panel_header = Some(chunks[0]);
-                    regions.main_list = chunks[1];
+                    regions.panel_header = Some(vchunks[0]);
+
+                    let body_area = vchunks[body_i];
+                    let right_area = if body_area.width >= 76 && body_area.height >= 10 {
+                        let h = Layout::default()
+                            .direction(Direction::Horizontal)
+                            .constraints([
+                                Constraint::Percentage(36),
+                                Constraint::Length(2),
+                                Constraint::Percentage(64),
+                            ])
+                            .split(body_area);
+                        regions.account_left = Some(h[0]);
+                        h[2]
+                    } else if body_area.height >= 12 {
+                        let stacked = Layout::default()
+                            .direction(Direction::Vertical)
+                            .constraints([Constraint::Length(7), Constraint::Min(4)])
+                            .split(body_area);
+                        regions.account_left = Some(stacked[0]);
+                        stacked[1]
+                    } else {
+                        regions.account_left = Some(body_area);
+                        Rect::default()
+                    };
+
+                    if right_area.height >= 3 && right_area.width >= 16 {
+                        let show_footer = right_area.height >= 5;
+                        let mut rcs = vec![Constraint::Length(1)];
+                        if right_area.height >= 6 {
+                            rcs.push(Constraint::Length(1));
+                        }
+                        let list_i = rcs.len();
+                        rcs.push(Constraint::Min(1));
+                        let ft_i = show_footer.then(|| {
+                            let i = rcs.len();
+                            rcs.push(Constraint::Length(1));
+                            i
+                        });
+                        let rchunks = Layout::default()
+                            .direction(Direction::Vertical)
+                            .constraints(rcs)
+                            .split(right_area);
+                        regions.sub_header = Some(rchunks[0]);
+                        regions.main_list = rchunks[list_i];
+                        if let Some(i) = ft_i {
+                            regions.list_footer = Some(rchunks[i]);
+                        }
+                        let mut cx = rchunks[0].x;
+                        for &tab in &RankingTab::ALL {
+                            let label = format!(" {} ", tab.label());
+                            let w = Line::from(label.as_str()).width() as u16;
+                            if cx + w <= rchunks[0].x + rchunks[0].width {
+                                regions
+                                    .ranking_tab_hits
+                                    .push((Rect::new(cx, rchunks[0].y, w, 1), tab));
+                            }
+                            cx = cx.saturating_add(w + 1);
+                        }
+                    } else {
+                        regions.main_list = right_area;
+                    }
                 } else {
                     regions.main_list = main_inner;
                 }
@@ -724,8 +793,8 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
 
     // Compute list card stride, scroll offset, and display-row -> field map for Settings.
     regions.list_item_height = match app.view {
-        View::Settings | View::Lyrics | View::Account => 1,
-        View::Discover | View::Search | View::Library | View::Queue | View::Pages => {
+        View::Settings | View::Lyrics => 1,
+        View::Discover | View::Search | View::Library | View::Queue | View::Pages | View::Account => {
             if regions.main_list.height >= 6 {
                 3
             } else {
@@ -4179,93 +4248,456 @@ fn render_multip_view(
     }
 }
 
+fn format_listening_duration(total_ms: u64) -> String {
+    let total_mins = total_ms / 60_000;
+    if total_mins >= 60 {
+        let hours = total_ms as f64 / 3_600_000.0;
+        format!("{hours:.1} 小时")
+    } else if total_mins > 0 {
+        format!("{total_mins} 分钟")
+    } else if total_ms > 0 {
+        format!("{} 秒", total_ms / 1000)
+    } else {
+        "0.0 小时".into()
+    }
+}
+
 fn render_account_view(
     frame: &mut Frame<'_>,
     regions: &LayoutRegions,
     app: &App,
     colors: &ThemeColors,
 ) {
+    let surface_style = if colors.native_ansi {
+        Style::default()
+    } else {
+        Style::default().bg(colors.surface)
+    };
+
     if let Some(hdr) = regions.panel_header {
+        let left = " 个人档案与听歌排行";
+        let right = "单次收听满 30 秒计入统计 ";
+        let w = hdr.width as usize;
+        let gap = w
+            .saturating_sub(Line::from(left).width())
+            .saturating_sub(Line::from(right).width());
         frame.render_widget(
-            Paragraph::new(Line::from(Span::styled(
-                " 账号与登录",
-                Style::default()
-                    .fg(colors.text)
-                    .add_modifier(Modifier::BOLD),
-            ))),
+            Paragraph::new(Line::from(vec![
+                Span::styled(
+                    left,
+                    Style::default()
+                        .fg(colors.text)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::raw(" ".repeat(gap)),
+                Span::styled(right, Style::default().fg(colors.text_muted)),
+            ])),
             hdr,
         );
     }
 
-    let area = regions.main_list;
-    let card_h = 10u16.min(area.height);
-    let card_w = 56u16.min(area.width);
-    let card_rect = Rect::new(area.x, area.y, card_w, card_h);
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(colors.border))
-        .style(if colors.native_ansi {
-            Style::default()
-        } else {
-            Style::default().bg(colors.surface)
-        });
-    let inner = block.inner(card_rect);
-    frame.render_widget(block, card_rect);
+    // Left column: Account Card + Listening Stats Card + Annual Tags Card
+    if let Some(left_area) = regions.account_left {
+        let stats = &app.listening_stats;
+        if left_area.height >= 20 {
+            let lchunks = Layout::default()
+                .direction(Direction::Vertical)
+                .constraints([
+                    Constraint::Length(8),
+                    Constraint::Length(1),
+                    Constraint::Length(7),
+                    Constraint::Length(1),
+                    Constraint::Min(5),
+                ])
+                .split(left_area);
 
-    let mut lines = Vec::new();
-    if app.auth_status.logged_in {
-        lines.push(Line::from(vec![
-            Span::styled("● ", Style::default().fg(colors.success)),
-            Span::styled(
-                "已登录哔哩哔哩",
+            // 1. Account info card
+            let acc_block = Block::default()
+                .title(Span::styled(
+                    " 账号信息 ",
+                    Style::default()
+                        .fg(colors.accent)
+                        .add_modifier(Modifier::BOLD),
+                ))
+                .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
+                .border_style(Style::default().fg(colors.border))
+                .style(surface_style);
+            let acc_inner = acc_block.inner(lchunks[0]);
+            frame.render_widget(acc_block, lchunks[0]);
+
+            let mut acc_lines = Vec::new();
+            if app.auth_status.logged_in {
+                acc_lines.push(Line::from(vec![
+                    Span::styled(" ● ", Style::default().fg(colors.success)),
+                    Span::styled(
+                        app.auth_status
+                            .username
+                            .as_deref()
+                            .unwrap_or("已登录哔哩哔哩"),
+                        Style::default()
+                            .fg(colors.text)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                ]));
+                if let Some(uid) = &app.auth_status.uid {
+                    acc_lines.push(Line::from(vec![
+                        Span::styled("   UID  ", Style::default().fg(colors.text_muted)),
+                        Span::styled(uid.as_str(), Style::default().fg(colors.text_secondary)),
+                    ]));
+                }
+                acc_lines.push(Line::from(""));
+                acc_lines.push(Line::from(Span::styled(
+                    " [u] 扫码  [S] 短信  [L] 退出",
+                    Style::default().fg(colors.text_muted),
+                )));
+            } else {
+                acc_lines.push(Line::from(Span::styled(
+                    " ○ 未登录（游客模式）",
+                    Style::default()
+                        .fg(colors.warning)
+                        .add_modifier(Modifier::BOLD),
+                )));
+                acc_lines.push(Line::from(""));
+                acc_lines.push(Line::from(Span::styled(
+                    " [u] 扫码登录   [S] 短信登录",
+                    Style::default().fg(colors.text_secondary),
+                )));
+            }
+            frame.render_widget(Paragraph::new(acc_lines).wrap(Wrap { trim: false }), acc_inner);
+
+            // 2. Listening overview stats card
+            let stat_block = Block::default()
+                .title(Span::styled(
+                    " 听歌总览 ",
+                    Style::default()
+                        .fg(colors.accent)
+                        .add_modifier(Modifier::BOLD),
+                ))
+                .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
+                .border_style(Style::default().fg(colors.border))
+                .style(surface_style);
+            let stat_inner = stat_block.inner(lchunks[2]);
+            frame.render_widget(stat_block, lchunks[2]);
+
+            let dur_str = format_listening_duration(stats.total_listened_ms);
+            let stat_lines = vec![
+                Line::from(vec![
+                    Span::styled(" 累计听歌时长  ", Style::default().fg(colors.text_muted)),
+                    Span::styled(
+                        dur_str,
+                        Style::default()
+                            .fg(colors.accent)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                ]),
+                Line::from(""),
+                Line::from(vec![
+                    Span::styled(" 累计有效听歌  ", Style::default().fg(colors.text_muted)),
+                    Span::styled(
+                        format!("{} 次", stats.total_plays),
+                        Style::default()
+                            .fg(colors.accent_alt)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled("   ·   ", Style::default().fg(colors.border)),
+                    Span::styled(
+                        format!("{} 首歌", stats.unique_tracks),
+                        Style::default()
+                            .fg(colors.text)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                ]),
+            ];
+            frame.render_widget(Paragraph::new(stat_lines), stat_inner);
+
+            // 3. Annual listening tags card
+            let tag_block = Block::default()
+                .title(Span::styled(
+                    " 听歌年度标签 ",
+                    Style::default()
+                        .fg(colors.accent)
+                        .add_modifier(Modifier::BOLD),
+                ))
+                .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
+                .border_style(Style::default().fg(colors.border))
+                .style(surface_style);
+            let tag_inner = tag_block.inner(lchunks[4]);
+            frame.render_widget(tag_block, lchunks[4]);
+
+            if stats.annual_tags.is_empty() {
+                frame.render_widget(
+                    Paragraph::new(Line::from(Span::styled(
+                        " 完整收听歌曲满 30 秒后，将自动生成你的专属年度听歌标签。",
+                        Style::default().fg(colors.text_muted),
+                    )))
+                    .wrap(Wrap { trim: true }),
+                    tag_inner,
+                );
+            } else {
+                let mut tag_lines = Vec::new();
+                for tag in &stats.annual_tags {
+                    let (icon, col) = match tag.category.as_str() {
+                        "time" => ("◷", colors.accent_alt),
+                        "habit" => ("♥", colors.accent),
+                        "artist" => ("★", colors.warning),
+                        _ => ("◆", colors.success),
+                    };
+                    tag_lines.push(Line::from(vec![
+                        Span::raw(" "),
+                        Span::styled(
+                            format!(" {icon} {} ", tag.label),
+                            Style::default()
+                                .fg(col)
+                                .bg(colors.active_bg)
+                                .add_modifier(Modifier::BOLD),
+                        ),
+                    ]));
+                    tag_lines.push(Line::from(""));
+                }
+                frame.render_widget(Paragraph::new(tag_lines), tag_inner);
+            }
+        } else {
+            // Compact summary card on short/narrow terminals
+            let block = Block::default()
+                .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
+                .border_style(Style::default().fg(colors.border))
+                .style(surface_style);
+            let inner = block.inner(left_area);
+            frame.render_widget(block, left_area);
+            let who = if app.auth_status.logged_in {
+                format!(
+                    "● {}",
+                    app.auth_status.username.as_deref().unwrap_or("已登录")
+                )
+            } else {
+                "○ 未登录（按 u 扫码）".into()
+            };
+            let tags_joined: String = stats
+                .annual_tags
+                .iter()
+                .map(|t| format!("[{}]", t.label))
+                .collect::<Vec<_>>()
+                .join(" ");
+            let lines = vec![
+                Line::from(Span::styled(who, Style::default().fg(colors.text).add_modifier(Modifier::BOLD))),
+                Line::from(Span::styled(
+                    format!(
+                        "累计 {} · {} 次 · {} 首歌",
+                        format_listening_duration(stats.total_listened_ms),
+                        stats.total_plays,
+                        stats.unique_tracks
+                    ),
+                    Style::default().fg(colors.accent),
+                )),
+                Line::from(Span::styled(
+                    if tags_joined.is_empty() {
+                        "年度标签：听歌满 30 秒后自动生成".into()
+                    } else {
+                        format!("年度标签：{tags_joined}")
+                    },
+                    Style::default().fg(colors.accent_alt),
+                )),
+            ];
+            frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
+        }
+    }
+
+    // Right column: Ranking sub-tabs + Top 10 / Top 100 ranking cards
+    if let Some(sub) = regions.sub_header {
+        let mut spans = Vec::new();
+        for (i, &tab) in RankingTab::ALL.iter().enumerate() {
+            if i > 0 {
+                spans.push(Span::raw(" "));
+            }
+            let active = app.ranking_tab == tab;
+            let style = if active {
                 Style::default()
-                    .fg(colors.success)
-                    .add_modifier(Modifier::BOLD),
-            ),
-        ]));
-        if let Some(name) = &app.auth_status.username {
-            lines.push(Line::from(vec![
-                Span::styled("用户名：", Style::default().fg(colors.text_muted)),
-                Span::styled(name.as_str(), Style::default().fg(colors.text)),
-            ]));
+                    .fg(colors.active_fg)
+                    .bg(colors.active_bg)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(colors.text_muted)
+            };
+            spans.push(Span::styled(format!(" {} ", tab.label()), style));
         }
-        if let Some(uid) = &app.auth_status.uid {
-            lines.push(Line::from(vec![
-                Span::styled("用户 ID：", Style::default().fg(colors.text_muted)),
-                Span::styled(uid.as_str(), Style::default().fg(colors.text_secondary)),
-            ]));
-        }
-        lines.push(Line::from(""));
-        lines.push(Line::from(Span::styled(
-            "[u] 重新扫码登录   [S] 短信登录   [L] 退出登录",
-            Style::default().fg(colors.text_muted),
-        )));
+        frame.render_widget(Paragraph::new(Line::from(spans)), sub);
+    }
+
+    if regions.main_list.height == 0 || regions.main_list.width < 12 {
+        return;
+    }
+
+    if app.listening_stats_loading && app.active_ranking_entries().is_empty() {
+        frame.render_widget(
+            Paragraph::new(" 正在统计听歌排行...")
+                .style(Style::default().fg(colors.accent_alt)),
+            regions.main_list,
+        );
+        return;
+    }
+
+    let entries = app.active_ranking_entries();
+    if entries.is_empty() {
+        let msg = match app.ranking_tab {
+            RankingTab::Weekly => " 最近 7 天暂无听歌排行记录，收听歌曲满 30 秒后自动上榜。",
+            RankingTab::AllTime => " 暂无历史听歌排行记录，收听歌曲满 30 秒后自动上榜。",
+        };
+        frame.render_widget(
+            Paragraph::new(msg).style(Style::default().fg(colors.text_muted)),
+            regions.main_list,
+        );
+        return;
+    }
+
+    let stride = regions.list_item_height.max(1) as usize;
+    let vis_items = (regions.main_list.height as usize / stride).max(1);
+    let w = regions.main_list.width as usize;
+    let max_plays = entries.first().map(|e| e.play_count).unwrap_or(1).max(1);
+    let div_fg = if colors.native_ansi {
+        colors.border
     } else {
-        lines.push(Line::from(Span::styled(
-            "当前状态：未登录（游客模式）",
-            Style::default()
-                .fg(colors.warning)
-                .add_modifier(Modifier::BOLD),
-        )));
-        lines.push(Line::from(""));
-        lines.push(Line::from(Span::styled(
-            "[u / 回车]  哔哩哔哩手机端扫码登录",
-            Style::default().fg(colors.text),
-        )));
-        lines.push(Line::from(Span::styled(
-            "[S]         短信验证码登录（浏览器滑块验证）",
-            Style::default().fg(colors.text_secondary),
-        )));
+        lerp_color(colors.surface, colors.border, 0.45)
+    };
+
+    let items: Vec<ListItem<'_>> = entries
+        .iter()
+        .skip(regions.list_scroll_offset)
+        .take(vis_items)
+        .enumerate()
+        .map(|(visible_i, entry)| {
+            let idx = regions.list_scroll_offset + visible_i;
+            let is_sel = idx == app.ranking_selected;
+            let is_playing = app
+                .playback
+                .current_track
+                .as_ref()
+                .is_some_and(|t| t.id == entry.track.id);
+            let is_liked = app.liked_keys.contains(&entry.track.id);
+            let bg_style = if is_sel {
+                Style::default().bg(colors.active_bg)
+            } else {
+                Style::default()
+            };
+            let bar_span = if is_sel {
+                Span::styled(
+                    "▌ ",
+                    bg_style.fg(colors.accent).add_modifier(Modifier::BOLD),
+                )
+            } else {
+                Span::styled("  ", bg_style)
+            };
+
+            let rank_str = format!("{:02}  ", idx + 1);
+            let rank_col = match idx {
+                0 => colors.warning,
+                1 => colors.accent,
+                2 => colors.accent_alt,
+                _ => colors.text_muted,
+            };
+            let rank_style = bg_style.fg(rank_col).add_modifier(if idx < 3 || is_sel {
+                Modifier::BOLD
+            } else {
+                Modifier::empty()
+            });
+
+            // Heat bar (8 blocks) + play count on the right
+            let filled = (((entry.play_count as f64 / max_plays as f64) * 8.0).round() as usize)
+                .clamp(1, 8);
+            let heat_bar = format!("{}{}", "█".repeat(filled), "░".repeat(8 - filled));
+            let count_str = format!(" {:>3} 次 ", entry.play_count);
+            let right_w = Line::from(count_str.as_str()).width() + 9; // count + 8-bar + 1 space
+            let title_style = if is_playing {
+                bg_style.fg(colors.accent).add_modifier(Modifier::BOLD)
+            } else if is_sel {
+                bg_style.fg(colors.active_fg).add_modifier(Modifier::BOLD)
+            } else {
+                bg_style.fg(colors.text)
+            };
+            let tag_style = bg_style.fg(if is_sel {
+                colors.text_secondary
+            } else {
+                colors.text_muted
+            });
+            let heart_style = bg_style.fg(colors.accent);
+            let idx_w = Line::from(rank_str.as_str()).width();
+            let title_w = w.saturating_sub(2 + idx_w + right_w);
+
+            let mut row0_spans = vec![bar_span.clone(), Span::styled(rank_str, rank_style)];
+            row0_spans.extend(build_aligned_title_spans(
+                &entry.track,
+                is_liked,
+                false,
+                title_w,
+                title_style,
+                tag_style,
+                heart_style,
+            ));
+            row0_spans.push(Span::styled(
+                count_str,
+                bg_style.fg(rank_col).add_modifier(Modifier::BOLD),
+            ));
+            row0_spans.push(Span::styled(
+                format!("{heat_bar} "),
+                bg_style.fg(if idx == 0 { colors.warning } else { colors.accent }),
+            ));
+
+            if stride <= 1 {
+                return ListItem::new(Line::from(row0_spans)).style(bg_style);
+            }
+
+            let listened_str = format_listening_duration(entry.total_listened_ms);
+            let sub = format!(
+                "{}  ·  累计听 {}  ·  {}",
+                entry.track.artist.name,
+                listened_str,
+                format_secs(entry.track.duration_secs)
+            );
+            let sub_budget = w.saturating_sub(2 + idx_w + 1);
+            let sub_trunc = truncate_to_width(&sub, sub_budget);
+            let sub_w = Line::from(sub_trunc.as_str()).width();
+            let sub_pad = w.saturating_sub(2 + idx_w + sub_w);
+            let row1 = Line::from(vec![
+                bar_span,
+                Span::styled(" ".repeat(idx_w), bg_style),
+                Span::styled(
+                    sub_trunc,
+                    bg_style.fg(if is_sel {
+                        colors.text_secondary
+                    } else {
+                        colors.text_muted
+                    }),
+                ),
+                Span::styled(" ".repeat(sub_pad), bg_style),
+            ]);
+
+            let mut lines = vec![Line::from(row0_spans), row1];
+            if stride >= 3 {
+                lines.push(Line::from(Span::styled(
+                    "─".repeat(w),
+                    Style::default().fg(div_fg),
+                )));
+            }
+            ListItem::new(lines)
+        })
+        .collect();
+    frame.render_widget(List::new(items), regions.main_list);
+
+    if let Some(footer_area) = regions.list_footer {
+        render_list_footer(
+            frame,
+            footer_area,
+            &format!(
+                "{} · 共 {} 首   [回车]播放排行  [[/]]切周榜/总榜  [r]刷新",
+                app.ranking_tab.label(),
+                entries.len()
+            ),
+            colors,
+        );
     }
-    if let Some(reason) = &app.auth_status.degraded_reason {
-        lines.push(Line::from(""));
-        lines.push(Line::from(Span::styled(
-            format!("提示：{reason}"),
-            Style::default().fg(colors.warning),
-        )));
-    }
-    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
 }
 
 fn render_settings_view(
@@ -4721,7 +5153,7 @@ fn context_shortcut_footer(app: &App) -> &'static str {
         },
         View::Queue => "[回车]播放 [d]移除 [J/K]排序 [C]清空 [s]模式 [l]歌词 [?]帮助",
         View::Lyrics => "[↑/↓]选句 [回车]跳转播放 [t]翻译 [[/]]偏移±200ms [o]播放列表 [c]主题 [?]帮助",
-        View::Account => "[u]扫码登录 [S]短信登录 [L]退出登录 [o]播放列表 [Esc]返回 [?]帮助",
+        View::Account => "[回车]播排行 [[/]]周榜/总榜 [r]刷新 [u]扫码 [S]短信 [L]退出 [Esc]返回",
         View::Settings => "[j/k]选择 [←/→/回车]修改 [o]播放列表 [c]切主题 [?]帮助",
         View::Pages => "[回车]从此处播分集 [A]从头播全部分集 [r]刷新 [Esc]返回",
     }
@@ -5903,7 +6335,7 @@ fn render_help_overlay(frame: &mut Frame<'_>, area: Rect, colors: &ThemeColors) 
             help_entry_line("m / s", "静音 / 切换播放模式", kw, lw, colors),
             Line::from(""),
             help_section_line("页面导航", colors),
-            help_entry_line("1 - 4", "切换首页 / 搜索 / 音乐库 / 设置", kw, lw, colors),
+            help_entry_line("1 - 4 / 5", "首页～设置 / 个人档案与排行", kw, lw, colors),
             help_entry_line("l / o", "全屏歌词 / 弹出播放列表", kw, lw, colors),
             help_entry_line("Tab/S-Tab", "循环切换顶部页面", kw, lw, colors),
             help_entry_line("[ / ]", "切换子页签（歌词页偏移）", kw, lw, colors),
@@ -5943,7 +6375,7 @@ fn render_help_overlay(frame: &mut Frame<'_>, area: Rect, colors: &ThemeColors) 
             help_entry_line("← / → / +/-", "快退快进 5 秒 / 音量 ±5%", kw, w, colors),
             help_entry_line("m / s", "静音 / 切换播放模式", kw, w, colors),
             help_section_line("页面导航", colors),
-            help_entry_line("1 - 4 / l / o", "切主页面 / 歌词 / 弹出播放列表", kw, w, colors),
+            help_entry_line("1 - 5 / l / o", "切主页面与排行 / 歌词 / 队列", kw, w, colors),
             help_entry_line("[ / ] / < / >", "切子页签（歌词偏移）/ 翻页", kw, w, colors),
             help_entry_line("/ / q / Q", "搜索 / 隐入后台 / 退出服务", kw, w, colors),
             help_section_line("列表与歌单", colors),
