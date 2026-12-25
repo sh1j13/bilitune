@@ -187,7 +187,7 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
     // Top navigation bar hitboxes: mini TV logo + BILI TUNE + 4 dynamic icon pills (Plan B) + account pill.
     if top_bar.height >= 1 && top_bar.width >= 30 {
         let nav_y = top_bar.y;
-        let brand_w: u16 = 16;
+        let brand_w: u16 = 14;
         regions.brand_logo = Some(Rect::new(top_bar.x + 1, nav_y, 2, 1));
 
         let acc_text = if app.auth_status.logged_in {
@@ -1642,7 +1642,7 @@ fn render_top_bar(
     frame.render_widget(block, area);
 
     let nav_y = area.y;
-    let brand_w: u16 = 16;
+    let brand_w: u16 = 14;
     let brand_prefix = if app.kitty_graphics {
         "    "
     } else {
@@ -1651,7 +1651,7 @@ fn render_top_bar(
     let brand_spans = vec![
         Span::styled(brand_prefix, Style::default().fg(colors.accent)),
         Span::styled(
-            "BILI TUNE",
+            "BiliTune",
             Style::default()
                 .fg(colors.accent)
                 .add_modifier(Modifier::BOLD),
@@ -6814,7 +6814,7 @@ mod tests {
         let buf = terminal.backend().buffer();
         let content: String = buf.content().iter().map(|c| c.symbol()).collect();
         let compact: String = content.chars().filter(|c| !c.is_whitespace()).collect();
-        assert!(compact.contains("BILITUNE"));
+        assert!(compact.contains("BiliTune"));
         assert!(!compact.contains("BILIBILITUNE"));
         assert!(!compact.contains("哔哩音乐"));
         // Plan B dynamic pill: active tab (Discover) shows icon + label; inactive tabs show icon only.
