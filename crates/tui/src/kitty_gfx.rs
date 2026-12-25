@@ -516,7 +516,7 @@ impl KittyOverlayManager {
                     let (aw, ah, raw) = render_pixel_avatar_kitty_rgba32(avatar_style, theme);
                     let slot_aspect =
                         (av_rect.width as f32 * cell_aspect) / (av_rect.height.max(1) as f32);
-                    let (pw, ph, padded) = pad_rgba_to_slot_aspect(aw, ah, &raw, slot_aspect, 0.88);
+                    let (pw, ph, padded) = pad_rgba_to_slot_aspect(aw, ah, &raw, slot_aspect, 0.95);
                     write_kitty_rgba_image(out, AVATAR_IMAGE_ID, av_rect, pw, ph, &padded)?;
                     self.avatar_visible = true;
                     self.last_avatar = Some(key);

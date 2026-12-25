@@ -358,10 +358,10 @@ impl SettingsField {
         match self {
             SettingsField::Theme => "切换全局配色方案（快捷键 c）",
             SettingsField::DeckStyle => {
-                "切换首页 16-bit 像素唱机：小电视 / 糖豆人 / 吃豆人 / 黑胶 / 磁带 / CD（快捷键 V）"
+                "小电视 / 糖豆人 / 吃豆人 / 黑胶 / 磁带 / CD（快捷键 V）"
             }
             SettingsField::AvatarStyle => {
-                "切换个人中心内置像素头像：耳机笑脸 / 赛博小猫 / 像素幽灵 / 复古机器人 / 黑胶唱片（个人中心按 a）"
+                "耳机笑脸 / 赛博小猫 / 像素幽灵 / 复古机器人 / 黑胶唱片（个人中心按 a）"
             }
             SettingsField::DefaultVisualizer => "",
             SettingsField::VisualizerFps => "",

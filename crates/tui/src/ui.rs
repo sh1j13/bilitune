@@ -649,9 +649,9 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
                             ])
                             .split(body_area);
                         regions.account_left = Some(h[0]);
-                        // True 1:1 visual square avatar slot inside the 12×5 corner-bracket frame
-                        if h[0].width >= 28 && h[0].height >= 24 {
-                            regions.account_avatar = Some(Rect::new(h[0].x + 3, h[0].y + 2, 10, 4));
+                        // Snug 1:1 visual square avatar slot inside the compact 10×4 corner-bracket frame
+                        if h[0].width >= 26 && h[0].height >= 24 {
+                            regions.account_avatar = Some(Rect::new(h[0].x + 3, h[0].y + 2, 8, 4));
                         }
                         h[2]
                     } else if body_area.height >= 12 {
@@ -4329,43 +4329,43 @@ fn render_account_view(
             let acc_inner = acc_block.inner(lchunks[0]);
             frame.render_widget(acc_block, lchunks[0]);
 
-            if acc_inner.width >= 24 && acc_inner.height >= 5 {
-                // Visual 1:1 square corner-bracketed avatar box (12 cols × 5 rows)
+            if acc_inner.width >= 22 && acc_inner.height >= 5 {
+                // Compact 1:1 square corner-bracketed avatar box (10 cols × 4 rows)
                 let bx = acc_inner.x + 1;
-                let by = acc_inner.y;
+                let by = acc_inner.y + 1;
                 frame.render_widget(
                     Paragraph::new(Line::from(vec![
                         Span::styled("┌", Style::default().fg(colors.border)),
-                        Span::raw("          "),
+                        Span::raw("        "),
                         Span::styled("┐", Style::default().fg(colors.border)),
                     ])),
-                    Rect::new(bx, by, 12.min(acc_inner.width), 1),
+                    Rect::new(bx, by, 10.min(acc_inner.width), 1),
                 );
                 if !app.kitty_graphics {
                     let fallback = vec![
-                        Line::from(Span::styled("   ╭──╮   ", Style::default().fg(colors.accent_alt))),
-                        Line::from(Span::styled("  ▐•  •▌  ", Style::default().fg(colors.accent))),
-                        Line::from(Span::styled("  ▐ ╰╯ ▌  ", Style::default().fg(colors.accent))),
-                        Line::from(Span::styled("   ▀▀▀▀   ", Style::default().fg(colors.accent_alt))),
+                        Line::from(Span::styled("  ╭──╮  ", Style::default().fg(colors.accent_alt))),
+                        Line::from(Span::styled(" ▐•  •▌ ", Style::default().fg(colors.accent))),
+                        Line::from(Span::styled(" ▐ ╰╯ ▌ ", Style::default().fg(colors.accent))),
+                        Line::from(Span::styled("  ▀▀▀▀  ", Style::default().fg(colors.accent_alt))),
                     ];
                     frame.render_widget(
                         Paragraph::new(fallback),
-                        Rect::new(bx + 1, by + 1, 10.min(acc_inner.width.saturating_sub(2)), 4),
+                        Rect::new(bx + 1, by, 8.min(acc_inner.width.saturating_sub(2)), 4),
                     );
                 }
-                if acc_inner.height >= 6 {
+                if acc_inner.height >= 5 {
                     frame.render_widget(
                         Paragraph::new(Line::from(vec![
                             Span::styled("└", Style::default().fg(colors.border)),
-                            Span::raw("          "),
+                            Span::raw("        "),
                             Span::styled("┘", Style::default().fg(colors.border)),
                         ])),
-                        Rect::new(bx, by + 5, 12.min(acc_inner.width), 1),
+                        Rect::new(bx, by + 3, 10.min(acc_inner.width), 1),
                     );
                 }
 
-                // Right info next to square avatar
-                let ix = bx + 14;
+                // Right info next to compact square avatar
+                let ix = bx + 12;
                 let iw = (acc_inner.x + acc_inner.width).saturating_sub(ix);
                 if iw >= 8 {
                     let mut info_lines = Vec::new();
@@ -4423,7 +4423,7 @@ fn render_account_view(
                     }
                     frame.render_widget(
                         Paragraph::new(info_lines),
-                        Rect::new(ix, by + 1, iw, acc_inner.height.saturating_sub(1)),
+                        Rect::new(ix, by, iw, acc_inner.height.saturating_sub(1)),
                     );
                 }
             }
@@ -4975,7 +4975,7 @@ fn render_settings_view(
 ) {
     if let Some(hdr) = regions.panel_header {
         let left = " 偏好设置";
-        let right = "哔哩音乐 v0.1.0 ";
+        let right = "哔哩音乐 v1.0.0 ";
         let w = hdr.width as usize;
         let gap = w
             .saturating_sub(Line::from(left).width())
