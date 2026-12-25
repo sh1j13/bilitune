@@ -649,9 +649,9 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
                             ])
                             .split(body_area);
                         regions.account_left = Some(h[0]);
-                        // Pixel headphone avatar slot inside top-left of Account card
-                        if h[0].width >= 26 && h[0].height >= 24 {
-                            regions.account_avatar = Some(Rect::new(h[0].x + 3, h[0].y + 2, 8, 4));
+                        // True 1:1 visual square avatar slot inside the 12×5 corner-bracket frame
+                        if h[0].width >= 28 && h[0].height >= 24 {
+                            regions.account_avatar = Some(Rect::new(h[0].x + 3, h[0].y + 2, 10, 4));
                         }
                         h[2]
                     } else if body_area.height >= 12 {
@@ -4329,43 +4329,43 @@ fn render_account_view(
             let acc_inner = acc_block.inner(lchunks[0]);
             frame.render_widget(acc_block, lchunks[0]);
 
-            if acc_inner.width >= 20 && acc_inner.height >= 5 {
-                // Corner-bracketed avatar box on the left (10×6 inside acc_inner)
+            if acc_inner.width >= 24 && acc_inner.height >= 5 {
+                // Visual 1:1 square corner-bracketed avatar box (12 cols × 5 rows)
                 let bx = acc_inner.x + 1;
                 let by = acc_inner.y;
                 frame.render_widget(
                     Paragraph::new(Line::from(vec![
                         Span::styled("┌", Style::default().fg(colors.border)),
-                        Span::raw("        "),
+                        Span::raw("          "),
                         Span::styled("┐", Style::default().fg(colors.border)),
                     ])),
-                    Rect::new(bx, by, 10.min(acc_inner.width), 1),
+                    Rect::new(bx, by, 12.min(acc_inner.width), 1),
                 );
                 if !app.kitty_graphics {
                     let fallback = vec![
-                        Line::from(Span::styled("  ╭──╮  ", Style::default().fg(colors.accent_alt))),
-                        Line::from(Span::styled(" ▐•  •▌ ", Style::default().fg(colors.accent))),
-                        Line::from(Span::styled(" ▐ ╰╯ ▌ ", Style::default().fg(colors.accent))),
-                        Line::from(Span::styled("  ▀▀▀▀  ", Style::default().fg(colors.accent_alt))),
+                        Line::from(Span::styled("   ╭──╮   ", Style::default().fg(colors.accent_alt))),
+                        Line::from(Span::styled("  ▐•  •▌  ", Style::default().fg(colors.accent))),
+                        Line::from(Span::styled("  ▐ ╰╯ ▌  ", Style::default().fg(colors.accent))),
+                        Line::from(Span::styled("   ▀▀▀▀   ", Style::default().fg(colors.accent_alt))),
                     ];
                     frame.render_widget(
                         Paragraph::new(fallback),
-                        Rect::new(bx + 1, by + 1, 8.min(acc_inner.width.saturating_sub(2)), 4),
+                        Rect::new(bx + 1, by + 1, 10.min(acc_inner.width.saturating_sub(2)), 4),
                     );
                 }
                 if acc_inner.height >= 6 {
                     frame.render_widget(
                         Paragraph::new(Line::from(vec![
                             Span::styled("└", Style::default().fg(colors.border)),
-                            Span::raw("        "),
+                            Span::raw("          "),
                             Span::styled("┘", Style::default().fg(colors.border)),
                         ])),
-                        Rect::new(bx, by + 5, 10.min(acc_inner.width), 1),
+                        Rect::new(bx, by + 5, 12.min(acc_inner.width), 1),
                     );
                 }
 
-                // Right info next to avatar
-                let ix = bx + 12;
+                // Right info next to square avatar
+                let ix = bx + 14;
                 let iw = (acc_inner.x + acc_inner.width).saturating_sub(ix);
                 if iw >= 8 {
                     let mut info_lines = Vec::new();
@@ -4388,9 +4388,16 @@ fn render_account_view(
                                 ),
                             ]));
                         }
-                        info_lines.push(Line::from(""));
+                        info_lines.push(Line::from(vec![
+                            Span::styled("头像 ", Style::default().fg(colors.text_muted)),
+                            Span::styled(
+                                app.config.avatar_style.label(),
+                                Style::default().fg(colors.accent),
+                            ),
+                            Span::styled(" [a]", Style::default().fg(colors.text_muted)),
+                        ]));
                         info_lines.push(Line::from(Span::styled(
-                            truncate_to_width("[u] 扫码   [S] 短信   [L] 退出", iw as usize),
+                            truncate_to_width("[u] 扫码  [S] 短信  [L] 退出", iw as usize),
                             Style::default().fg(colors.text_muted),
                         )));
                     } else {
@@ -4400,6 +4407,14 @@ fn render_account_view(
                                 .fg(colors.warning)
                                 .add_modifier(Modifier::BOLD),
                         )));
+                        info_lines.push(Line::from(vec![
+                            Span::styled("头像 ", Style::default().fg(colors.text_muted)),
+                            Span::styled(
+                                app.config.avatar_style.label(),
+                                Style::default().fg(colors.accent),
+                            ),
+                            Span::styled(" [a]", Style::default().fg(colors.text_muted)),
+                        ]));
                         info_lines.push(Line::from(""));
                         info_lines.push(Line::from(Span::styled(
                             truncate_to_width("[u] 扫码登录  [S] 短信登录", iw as usize),
@@ -5405,7 +5420,7 @@ fn context_shortcut_footer(app: &App) -> &'static str {
         },
         View::Queue => "[回车]播放 [d]移除 [J/K]排序 [C]清空 [s]模式 [l]歌词 [?]帮助",
         View::Lyrics => "[↑/↓]选句 [回车]跳转播放 [t]翻译 [[/]]偏移±200ms [o]播放列表 [c]主题 [?]帮助",
-        View::Account => "[回车]播排行 [[/]]周榜/总榜 [r]刷新 [u]扫码 [S]短信 [L]退出 [Esc]返回",
+        View::Account => "[回车]播排行 [[/]]周榜/总榜 [a]换头像 [r]刷新 [u]扫码 [S]短信 [L]退出 [Esc]返回",
         View::Settings => "[j/k]选择 [←/→/回车]修改 [o]播放列表 [c]切主题 [?]帮助",
         View::Pages => "[回车]从此处播分集 [A]从头播全部分集 [r]刷新 [Esc]返回",
     }
@@ -6529,15 +6544,11 @@ fn help_entry_line(
 fn render_help_overlay(frame: &mut Frame<'_>, area: Rect, colors: &ThemeColors) {
     let two_col = area.width >= 78 && area.height >= 21;
     let popup_w = if two_col {
-        76.min(area.width.saturating_sub(2))
+        84.min(area.width.saturating_sub(2))
     } else {
         64.min(area.width)
     };
-    let popup_h = if two_col {
-        21.min(area.height)
-    } else {
-        22.min(area.height)
-    };
+    let popup_h = 22.min(area.height);
     let popup = centered_rect(area, popup_w, popup_h);
 
     frame.render_widget(Clear, popup);
@@ -6587,10 +6598,10 @@ fn render_help_overlay(frame: &mut Frame<'_>, area: Rect, colors: &ThemeColors) 
             help_entry_line("m / s", "静音 / 切换播放模式", kw, lw, colors),
             Line::from(""),
             help_section_line("页面导航", colors),
-            help_entry_line("1 - 4 / 5", "首页～设置 / 个人档案与排行", kw, lw, colors),
+            help_entry_line("1 - 4 / 5", "首页～设置 / 个人中心", kw, lw, colors),
             help_entry_line("l / o", "全屏歌词 / 弹出播放列表", kw, lw, colors),
             help_entry_line("Tab/S-Tab", "循环切换顶部页面", kw, lw, colors),
-            help_entry_line("[ / ]", "切换子页签（歌词页偏移）", kw, lw, colors),
+            help_entry_line("[ / ]", "切子页签（歌词页调偏移）", kw, lw, colors),
             help_entry_line("< / >", "列表上一页 / 下一页", kw, lw, colors),
             help_entry_line("/", "聚焦搜索输入框", kw, lw, colors),
             help_entry_line("q / Q", "隐入后台 / 退出服务", kw, lw, colors),
@@ -6607,13 +6618,13 @@ fn render_help_overlay(frame: &mut Frame<'_>, area: Rect, colors: &ThemeColors) 
             help_entry_line("d / J / K", "移除 / 队列下移与上移", kw, rw, colors),
             Line::from(""),
             help_section_line("歌词与外观", colors),
-            help_entry_line("l / t", "歌词页 / 切换双语翻译", kw, rw, colors),
-            help_entry_line("v / V", "切换像素唱机（黑胶/磁带/CD）", kw, rw, colors),
+            help_entry_line("t", "歌词页切换双语翻译", kw, rw, colors),
+            help_entry_line("v / V", "切换 6 款像素唱机", kw, rw, colors),
             help_entry_line("c", "循环切换 6 套主题配色", kw, rw, colors),
             Line::from(""),
-            help_section_line("账号", colors),
-            help_entry_line("u / S / L", "扫码 / 账号页短信 / 退出", kw, rw, colors),
-            help_entry_line("鼠标", "滚轮、侧栏、双击、进度条", kw, rw, colors),
+            help_section_line("个人中心与账号", colors),
+            help_entry_line("u / S / L", "扫码 / 短信登录 / 退出", kw, rw, colors),
+            help_entry_line("a / 鼠标", "换像素头像 / 点击与滚轮", kw, rw, colors),
         ];
 
         frame.render_widget(Paragraph::new(left), cols[0]);
@@ -6627,7 +6638,7 @@ fn render_help_overlay(frame: &mut Frame<'_>, area: Rect, colors: &ThemeColors) 
             help_entry_line("← / → / +/-", "快退快进 5 秒 / 音量 ±5%", kw, w, colors),
             help_entry_line("m / s", "静音 / 切换播放模式", kw, w, colors),
             help_section_line("页面导航", colors),
-            help_entry_line("1 - 5 / l / o", "切主页面与排行 / 歌词 / 队列", kw, w, colors),
+            help_entry_line("1 - 5 / l / o", "首页～个人中心 / 歌词 / 队列", kw, w, colors),
             help_entry_line("[ / ] / < / >", "切子页签（歌词偏移）/ 翻页", kw, w, colors),
             help_entry_line("/ / q / Q", "搜索 / 隐入后台 / 退出服务", kw, w, colors),
             help_section_line("列表与歌单", colors),
@@ -7013,11 +7024,12 @@ mod tests {
         let buf = terminal.backend().buffer();
         let content: String = buf.content().iter().map(|c| c.symbol()).collect();
         let compact: String = content.chars().filter(|c| !c.is_whitespace()).collect();
-        for section in ["播放控制", "页面导航", "列表与歌单", "歌词与外观", "账号"] {
+        for section in ["播放控制", "页面导航", "列表与歌单", "歌词与外观", "个人中心与账号"] {
             assert!(compact.contains(section), "missing help section {section}");
         }
         assert!(compact.contains("n/p"));
         assert!(compact.contains("1-4"));
+        assert!(compact.contains("个人中心"));
         assert!(compact.contains("播放列表"));
         assert!(compact.contains("新建歌单"));
         assert!(compact.contains("收藏合集"));

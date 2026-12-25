@@ -1,6 +1,6 @@
 use std::f32::consts::{PI, TAU};
 
-use bilimusic_core::models::{DeckStyle, ThemePreset};
+use bilimusic_core::models::{AvatarStyle, DeckStyle, ThemePreset};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Color;
@@ -1758,45 +1758,132 @@ pub fn render_ui_icon_kitty_rgba32(icon: UiIcon, fg: [u8; 3]) -> (u32, u32, Vec<
     (out_w as u32, out_h as u32, rgba)
 }
 
-/// Render a cute `18 × 18` pixel-art headphone smiley avatar (4× upscaled to `72 × 72` RGBA32)
-/// for the Personal Center account card, matching the active theme colors.
-pub fn render_pixel_avatar_kitty_rgba32(theme: ThemePreset) -> (u32, u32, Vec<u8>) {
+/// Render one of the 5 built-in `18 × 18` pixel-art avatars (4× upscaled to `72 × 72` RGBA32)
+/// for the Personal Center account card, tinted with the active theme colors.
+pub fn render_pixel_avatar_kitty_rgba32(
+    style: AvatarStyle,
+    theme: ThemePreset,
+) -> (u32, u32, Vec<u8>) {
     const W: usize = 18;
     const H: usize = 18;
     const SCALE: usize = 4;
-    const GRID: [&str; H] = [
-        "..................",
-        ".....CCCCCCCC.....",
-        "...CC........CC...",
-        "..CC..........CC..",
-        "..C............C..",
-        ".PC............CP.",
-        ".PP...PP..PP...PP.",
-        ".PP...PP..PP...PP.",
-        ".PP............PP.",
-        ".PP............PP.",
-        ".PP..P......P..PP.",
-        ".PP...PP..PP...PP.",
-        "..P....PPPP....P..",
-        "..................",
-        ".....PPPPPPPP.....",
-        "..................",
-        "..................",
-        "..................",
-    ];
+    let grid: [&str; H] = match style {
+        AvatarStyle::Headphone => [
+            "..................",
+            ".....CCCCCCCC.....",
+            "...CC........CC...",
+            "..CC..........CC..",
+            "..C............C..",
+            ".PC............CP.",
+            ".PP...PP..PP...PP.",
+            ".PP...PP..PP...PP.",
+            ".PP............PP.",
+            ".PP............PP.",
+            ".PP..P......P..PP.",
+            ".PP...PP..PP...PP.",
+            "..P....PPPP....P..",
+            "..................",
+            ".....PPPPPPPP.....",
+            "..................",
+            "..................",
+            "..................",
+        ],
+        AvatarStyle::CyberCat => [
+            "..................",
+            "..PP..........PP..",
+            "..PPP........PPP..",
+            "..PPPPCCCCCCPPPP..",
+            "..PCCCCCCCCCCCCP..",
+            "..PC..........CP..",
+            ".CPC..YY..YY..CPC.",
+            ".CPC..YY..YY..CPC.",
+            ".CPC..........CPC.",
+            ".CPC....PP....CPC.",
+            "..PC..P.PP.P..CP..",
+            "..PC...PPPP...CP..",
+            "...CC........CC...",
+            "....CCCCCCCCCC....",
+            "......PPPPPP......",
+            "..................",
+            "..................",
+            "..................",
+        ],
+        AvatarStyle::PixelGhost => [
+            "..................",
+            ".......YYYY.......",
+            "......Y.YY.Y......",
+            "......YYYYYY......",
+            ".....PPPPPPPP.....",
+            "...PPPPPPPPPPPP...",
+            "..PPPPPPPPPPPPPP..",
+            "..PPPCCPPPPCCPPP..",
+            "..PPCCCPPPCCCPPP..",
+            "..PPCCCPPPCCCPPP..",
+            "..PPPPPPPPPPPPPP..",
+            "..PPPPPPPPPPPPPP..",
+            "..PPPPPPPPPPPPPP..",
+            "..PP.PPP..PPP.PP..",
+            "..P..PP....PP..P..",
+            "..................",
+            "..................",
+            "..................",
+        ],
+        AvatarStyle::RetroRobot => [
+            "..................",
+            "........YY........",
+            "........CC........",
+            "....CCCCCCCCCC....",
+            "...CCCCCCCCCCCC...",
+            "..CC..........CC..",
+            ".PCC..PP..PP..CCP.",
+            ".PCC..PP..PP..CCP.",
+            ".PCC..........CCP.",
+            ".PCC..........CCP.",
+            ".PCC..YYYYYY..CCP.",
+            "..CC..........CC..",
+            "...CCCCCCCCCCCC...",
+            "......CC..CC......",
+            "....PPPPPPPPPP....",
+            "..................",
+            "..................",
+            "..................",
+        ],
+        AvatarStyle::VinylDisc => [
+            "..................",
+            ".....CCCCCCCC.....",
+            "...CCPPPPPPPPCC...",
+            "..CPPPPPPPPPPPPC..",
+            "..CPPCCCCCCCCPPC..",
+            ".CPPC........CPPC.",
+            ".CPPC..YYYY..CPPC.",
+            ".CPPC.YYYYYY.CPPC.",
+            ".CPPC.YY..YY.CPPC.",
+            ".CPPC.YY..YY.CPPC.",
+            ".CPPC.YYYYYY.CPPC.",
+            ".CPPC..YYYY..CPPC.",
+            ".CPPC........CPPC.",
+            "..CPPCCCCCCCCPPC..",
+            "..CPPPPPPPPPPPPC..",
+            "...CCPPPPPPPPCC...",
+            ".....CCCCCCCC.....",
+            "..................",
+        ],
+    };
 
     let p = PixelPalette::from_theme(theme);
-    let band = p.alt_hi;   // crisp cyan/secondary headband
-    let face = p.accent;   // vibrant mauve/accent face & earcups
+    let band = p.alt_hi; // crisp cyan/secondary
+    let face = p.accent; // vibrant mauve/accent
+    let warm = p.warm;   // warm gold highlight
 
     let out_w = W * SCALE;
     let out_h = H * SCALE;
     let mut rgba = vec![0u8; out_w * out_h * 4];
-    for (ly, row) in GRID.iter().enumerate() {
+    for (ly, row) in grid.iter().enumerate() {
         for (lx, ch) in row.chars().take(W).enumerate() {
             let color = match ch {
                 'C' => Some(band),
                 'P' => Some(face),
+                'Y' => Some(warm),
                 _ => None,
             };
             let Some([r, g, b]) = color else {
@@ -2019,6 +2106,13 @@ mod tests {
             assert_eq!(rgba.len(), (w * h * 4) as usize);
             assert!(rgba.as_chunks::<4>().0.iter().any(|px| px[3] == 255));
             assert!(rgba.as_chunks::<4>().0.iter().any(|px| px[3] == 0));
+        }
+
+        for style in AvatarStyle::ALL {
+            let (w, h, rgba) = render_pixel_avatar_kitty_rgba32(style, ThemePreset::CatppuccinMocha);
+            assert_eq!((w, h), (72, 72));
+            assert_eq!(rgba.len(), (w * h * 4) as usize);
+            assert!(rgba.as_chunks::<4>().0.iter().any(|px| px[3] == 255));
         }
     }
 }

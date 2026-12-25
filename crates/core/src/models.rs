@@ -253,6 +253,47 @@ impl QrPollStatus {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AvatarStyle {
+    #[default]
+    Headphone,
+    CyberCat,
+    PixelGhost,
+    RetroRobot,
+    VinylDisc,
+}
+
+impl AvatarStyle {
+    pub const ALL: [AvatarStyle; 5] = [
+        AvatarStyle::Headphone,
+        AvatarStyle::CyberCat,
+        AvatarStyle::PixelGhost,
+        AvatarStyle::RetroRobot,
+        AvatarStyle::VinylDisc,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            AvatarStyle::Headphone => "耳机笑脸",
+            AvatarStyle::CyberCat => "赛博小猫",
+            AvatarStyle::PixelGhost => "像素幽灵",
+            AvatarStyle::RetroRobot => "复古机器人",
+            AvatarStyle::VinylDisc => "黑胶唱片",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        let idx = Self::ALL.iter().position(|&s| s == self).unwrap_or(0);
+        Self::ALL[(idx + 1) % Self::ALL.len()]
+    }
+
+    pub fn prev(self) -> Self {
+        let idx = Self::ALL.iter().position(|&s| s == self).unwrap_or(0);
+        Self::ALL[(idx + Self::ALL.len() - 1) % Self::ALL.len()]
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ThemePreset {

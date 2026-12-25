@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{BiliError, Result};
-use crate::models::{AudioQuality, DeckStyle, PlayMode, ThemePreset, VisualizerMode};
+use crate::models::{AudioQuality, AvatarStyle, DeckStyle, PlayMode, ThemePreset, VisualizerMode};
 
 const APP_DIR_NAME: &str = "bilimusic";
 
@@ -55,6 +55,7 @@ pub struct AppConfig {
     pub preferred_quality: AudioQuality,
     pub default_play_mode: PlayMode,
     pub deck_style: DeckStyle,
+    pub avatar_style: AvatarStyle,
     pub default_visualizer: VisualizerMode,
     pub visualizer_fps: u8,
     pub show_mini_visualizer: bool,
@@ -75,6 +76,7 @@ impl Default for AppConfig {
             preferred_quality: AudioQuality::K192,
             default_play_mode: PlayMode::Sequential,
             deck_style: DeckStyle::BiliTv,
+            avatar_style: AvatarStyle::Headphone,
             default_visualizer: VisualizerMode::SpectrumBars,
             visualizer_fps: 30,
             show_mini_visualizer: true,

@@ -3,7 +3,7 @@ use std::path::Path;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STD;
-use bilimusic_core::models::{DeckStyle, PlaybackStatus, ThemePreset};
+use bilimusic_core::models::{AvatarStyle, DeckStyle, PlaybackStatus, ThemePreset};
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
 use ratatui::layout::Rect;
@@ -289,7 +289,7 @@ pub struct KittyOverlayManager {
     last_nav_icons: [Option<IconCacheKey>; 4],
     last_vol_icon: Option<IconCacheKey>,
     last_queue_icon: Option<IconCacheKey>,
-    last_avatar: Option<(Rect, ThemePreset, u16)>,
+    last_avatar: Option<(Rect, AvatarStyle, ThemePreset, u16)>,
 }
 
 impl KittyOverlayManager {
@@ -507,15 +507,16 @@ impl KittyOverlayManager {
             || app.rename_playlist_modal.is_some()
             || app.add_to_playlist_modal.is_some();
 
-        // 0d. Personal Center pixel headphone avatar (Image ID 10)
+        // 0d. Personal Center pixel avatar (Image ID 10)
         if !modal_open && app.view == View::Account {
             if let Some(av_rect) = regions.account_avatar {
-                let key = (av_rect, theme, aspect_milli);
+                let avatar_style = app.config.avatar_style;
+                let key = (av_rect, avatar_style, theme, aspect_milli);
                 if self.last_avatar != Some(key) {
-                    let (aw, ah, raw) = render_pixel_avatar_kitty_rgba32(theme);
+                    let (aw, ah, raw) = render_pixel_avatar_kitty_rgba32(avatar_style, theme);
                     let slot_aspect =
                         (av_rect.width as f32 * cell_aspect) / (av_rect.height.max(1) as f32);
-                    let (pw, ph, padded) = pad_rgba_to_slot_aspect(aw, ah, &raw, slot_aspect, 0.92);
+                    let (pw, ph, padded) = pad_rgba_to_slot_aspect(aw, ah, &raw, slot_aspect, 0.88);
                     write_kitty_rgba_image(out, AVATAR_IMAGE_ID, av_rect, pw, ph, &padded)?;
                     self.avatar_visible = true;
                     self.last_avatar = Some(key);

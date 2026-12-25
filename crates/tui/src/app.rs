@@ -301,6 +301,7 @@ pub struct AddToPlaylistModalState {
 pub enum SettingsField {
     Theme,
     DeckStyle,
+    AvatarStyle,
     DefaultVisualizer,
     PreferredQuality,
     DefaultPlayMode,
@@ -312,9 +313,10 @@ pub enum SettingsField {
 }
 
 impl SettingsField {
-    pub const ALL: [SettingsField; 7] = [
+    pub const ALL: [SettingsField; 8] = [
         SettingsField::Theme,
         SettingsField::DeckStyle,
+        SettingsField::AvatarStyle,
         SettingsField::PreferredQuality,
         SettingsField::DefaultPlayMode,
         SettingsField::ShowLyricTranslation,
@@ -326,6 +328,7 @@ impl SettingsField {
         match self {
             SettingsField::Theme => "界面主题",
             SettingsField::DeckStyle => "像素唱机样式",
+            SettingsField::AvatarStyle => "个人中心头像",
             SettingsField::DefaultVisualizer => "默认频谱模式",
             SettingsField::VisualizerFps => "频谱帧率",
             SettingsField::ShowMiniVisualizer => "底栏迷你频谱",
@@ -341,6 +344,7 @@ impl SettingsField {
         match self {
             SettingsField::Theme
             | SettingsField::DeckStyle
+            | SettingsField::AvatarStyle
             | SettingsField::DefaultVisualizer
             | SettingsField::VisualizerFps
             | SettingsField::ShowMiniVisualizer => "外观",
@@ -355,6 +359,9 @@ impl SettingsField {
             SettingsField::Theme => "切换全局配色方案（快捷键 c）",
             SettingsField::DeckStyle => {
                 "切换首页 16-bit 像素唱机：小电视 / 糖豆人 / 吃豆人 / 黑胶 / 磁带 / CD（快捷键 V）"
+            }
+            SettingsField::AvatarStyle => {
+                "切换个人中心内置像素头像：耳机笑脸 / 赛博小猫 / 像素幽灵 / 复古机器人 / 黑胶唱片（个人中心按 a）"
             }
             SettingsField::DefaultVisualizer => "",
             SettingsField::VisualizerFps => "",
@@ -1831,6 +1838,9 @@ impl App {
             KeyCode::Char('S') | KeyCode::Char('g') if self.view == View::Account => {
                 self.open_sms_modal();
                 Action::None
+            }
+            KeyCode::Char('a') if self.view == View::Account => {
+                self.cycle_avatar_style_and_persist()
             }
             KeyCode::Char('f') => self.toggle_like_selected(),
             KeyCode::Char('F') => self.toggle_save_collection_selected(),
@@ -3461,6 +3471,13 @@ impl App {
         Action::MoveQueueItem { from, to }
     }
 
+    fn cycle_avatar_style_and_persist(&mut self) -> Action {
+        let next = self.config.avatar_style.next();
+        self.config.avatar_style = next;
+        self.set_toast(format!("已切换头像：{}", next.label()), false);
+        Action::UpdateConfig(self.config.clone())
+    }
+
     fn adjust_selected_setting(&mut self, dir: i32) -> Action {
         let Some(&field) = SettingsField::ALL.get(self.settings_selected) else {
             return Action::None;
@@ -3483,6 +3500,14 @@ impl App {
                 };
                 self.deck_style = next;
                 self.config.deck_style = next;
+            }
+            SettingsField::AvatarStyle => {
+                let next = if dir >= 0 {
+                    self.config.avatar_style.next()
+                } else {
+                    self.config.avatar_style.prev()
+                };
+                self.config.avatar_style = next;
             }
             SettingsField::DefaultVisualizer => {
                 let mode = if dir >= 0 {
@@ -3719,6 +3744,12 @@ impl App {
                 for (rect, tab) in &regions.library_tab_hits {
                     if rect_contains(*rect, x, y) && self.view == View::Library {
                         return self.switch_library_tab(*tab);
+                    }
+                }
+
+                if let Some(av_rect) = regions.account_avatar {
+                    if rect_contains(av_rect, x, y) && self.view == View::Account {
+                        return self.cycle_avatar_style_and_persist();
                     }
                 }
 
@@ -3972,6 +4003,7 @@ impl App {
             SettingsField::DeckStyle => {
                 format!("{} {}", self.deck_style.icon(), self.deck_style.label())
             }
+            SettingsField::AvatarStyle => self.config.avatar_style.label().to_string(),
             SettingsField::DefaultVisualizer => {
                 visualizer_mode_label(self.config.default_visualizer).to_string()
             }
