@@ -343,48 +343,18 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
             } else {
                 inner
             };
-            if padded.height >= 6 && padded.width >= 16 {
+            if padded.height >= 5 && padded.width >= 16 {
                 let cchunks = Layout::default()
                     .direction(Direction::Vertical)
                     .constraints([
-                        Constraint::Length(1), // Vinyl / Cassette / CD pill switcher
                         Constraint::Min(2),    // 16-bit pixel deck stage
                         Constraint::Length(1), // progress bar
                         Constraint::Length(2), // centered transport controls
                     ])
                     .split(padded);
-                regions.home_deck = Some(cchunks[1]);
+                regions.home_deck = Some(cchunks[0]);
 
-                let tab_row = cchunks[0];
-                let compact_tabs = tab_row.width < 52;
-                let tab_labels: Vec<String> = DeckStyle::ALL
-                    .iter()
-                    .map(|s| {
-                        if compact_tabs {
-                            format!(" {} ", s.label())
-                        } else {
-                            format!(" {} {} ", s.icon(), s.label())
-                        }
-                    })
-                    .collect();
-                let widths: Vec<u16> = tab_labels
-                    .iter()
-                    .map(|l| Line::from(l.as_str()).width() as u16)
-                    .collect();
-                let total_w: u16 =
-                    widths.iter().sum::<u16>() + widths.len().saturating_sub(1) as u16;
-                let mut tx = tab_row.x + tab_row.width.saturating_sub(total_w) / 2;
-                for (idx, &style) in DeckStyle::ALL.iter().enumerate() {
-                    let w = widths[idx];
-                    if tx + w <= tab_row.x + tab_row.width {
-                        regions
-                            .deck_tab_hits
-                            .push((Rect::new(tx, tab_row.y, w, 1), style));
-                    }
-                    tx = tx.saturating_add(w + 1);
-                }
-
-                let prog = cchunks[2];
+                let prog = cchunks[1];
                 if prog.width > 18 {
                     regions.seek_bar = Some(Rect::new(prog.x + 6, prog.y, prog.width - 13, 1));
                 } else if prog.width > 4 {
@@ -392,7 +362,7 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
                 }
 
                 // Centered control button hitboxes on row 1 of controls area.
-                let ctrl = cchunks[3];
+                let ctrl = cchunks[2];
                 let cy = ctrl.y + if ctrl.height >= 2 { 1 } else { 0 };
                 let show_vol = ctrl.width >= 48;
                 let mode_w = Line::from(format!(" {} ", play_mode_badge(app.playback.play_mode)))
@@ -2088,20 +2058,19 @@ fn render_home_dashboard(
         }
     }
 
-    // 2. Center Panel: ◉ 像素唱机（黑胶唱片 / 复古磁带 / 镭射 CD）+ 进度条 + 控制栏
+    // 2. Center Panel: 当前像素唱机（小电视 / 糖豆人 / 吃豆人 / 黑胶 / 磁带 / CD）+ 进度条 + 控制栏
     if let Some(center_box) = regions.home_center {
         let playing = app.playback.status == PlaybackStatus::Playing;
         let status_title = format!(
-            " 16-BIT · {} · {} ",
-            app.deck_style.label(),
-            if playing { "旋转中" } else { "已暂停" }
+            " 16-BIT · {} ",
+            if playing { "播放中" } else { "已暂停" }
         );
         let center_block = Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
             .border_style(Style::default().fg(colors.border))
             .title(Span::styled(
-                format!(" {} 像素唱机 ", app.deck_style.icon()),
+                format!(" {} {} ", app.deck_style.icon(), app.deck_style.label()),
                 Style::default()
                     .fg(colors.accent)
                     .add_modifier(Modifier::BOLD),
@@ -2122,36 +2091,6 @@ fn render_home_dashboard(
         } else {
             inner
         };
-
-        // Top row: clickable 5-mode switcher pills [▣ 小电视] [◈ 糖豆人] [◉ 黑胶] [⊡ 磁带] [◎ CD]
-        if padded.height >= 6 && padded.width >= 16 {
-            let compact_tabs = padded.width < 52;
-            let mut pill_spans = Vec::with_capacity(10);
-            for (idx, &style) in DeckStyle::ALL.iter().enumerate() {
-                if idx > 0 {
-                    pill_spans.push(Span::raw(" "));
-                }
-                let active = app.deck_style == style;
-                let st = if active {
-                    Style::default()
-                        .fg(colors.active_fg)
-                        .bg(colors.active_bg)
-                        .add_modifier(Modifier::BOLD)
-                } else {
-                    Style::default().fg(colors.text_muted)
-                };
-                let label = if compact_tabs {
-                    format!(" {} ", style.label())
-                } else {
-                    format!(" {} {} ", style.icon(), style.label())
-                };
-                pill_spans.push(Span::styled(label, st));
-            }
-            frame.render_widget(
-                Paragraph::new(Line::from(pill_spans)).alignment(Alignment::Center),
-                Rect::new(padded.x, padded.y, padded.width, 1),
-            );
-        }
 
         // Center 16-bit Pixel Deck Stage (in Kitty drawn razor-sharp at 768x448 via KittyOverlayManager;
         // in non-Kitty terminals drawn cleanly with half-block sampling).
@@ -5495,12 +5434,8 @@ mod tests {
         assert!(compact.contains("[5歌词]"));
         assert!(compact.contains("[6设置]"));
         assert!(compact.contains("正在播放"));
-        assert!(compact.contains("像素唱机"));
         assert!(compact.contains("小电视"));
-        assert!(compact.contains("糖豆人"));
-        assert!(compact.contains("黑胶"));
-        assert!(compact.contains("磁带"));
-        assert!(compact.contains("CD"));
+        assert!(compact.contains("16-BIT"));
         assert!(compact.contains("歌词"));
     }
 

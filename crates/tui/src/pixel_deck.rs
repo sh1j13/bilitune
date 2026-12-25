@@ -940,9 +940,9 @@ fn render_fall_guy(cv: &mut LogicalCanvas, p: &PixelPalette, step: u32, playing:
     let crown_hi: Rgb = [255, 240, 148];
     let crown_main: Rgb = [255, 196, 54];
     let crown_lo: Rgb = [198, 132, 24];
-    let tile_a: Rgb = [72, 198, 232];
-    let tile_b: Rgb = [132, 114, 244];
-    let tile_top: Rgb = [174, 236, 255];
+    let tile_a: Rgb = p.accent;
+    let tile_b: Rgb = p.alt;
+    let tile_top: Rgb = p.accent_hi;
 
     // 1. Mini Fall Guys game track floor at the bottom (scrolls left when playing!).
     let floor_y = 92;
@@ -1120,6 +1120,188 @@ fn draw_pixel_star(cv: &mut LogicalCanvas, cx: i32, cy: i32, col: Rgb) {
     cv.pset(cx, cy + 1, col);
 }
 
+/// Classic 16-bit Arcade Pac-Man (`吃豆人`):
+/// Neon-blue double-line maze corridor, bright yellow chomping Pac-Man eating scrolling
+/// golden pellets & a pulsing power pellet, with a classic red arcade ghost (Blinky) chasing
+/// behind with animated wavy skirt and darting eyes. Freezes cleanly when paused.
+fn render_pac_man(cv: &mut LogicalCanvas, p: &PixelPalette, step: u32, playing: bool) {
+    let wall_hi: Rgb = [104, 174, 255];
+    let wall_main: Rgb = [36, 98, 232];
+    let wall_lo: Rgb = [18, 46, 128];
+    let pac_hi: Rgb = [255, 248, 142];
+    let pac_main: Rgb = [255, 214, 24];
+    let pac_lo: Rgb = [214, 148, 12];
+    let pellet_col: Rgb = [255, 224, 152];
+    let power_hi: Rgb = [255, 250, 210];
+    let ghost_hi: Rgb = [255, 134, 134];
+    let ghost_main: Rgb = [242, 48, 62];
+    let ghost_lo: Rgb = [166, 22, 40];
+    let eye_white: Rgb = [248, 250, 255];
+    let pupil_blue: Rgb = [32, 84, 220];
+
+    let (mx, my, mw, mh) = (14, 20, LOGICAL_W as i32 - 28, 72);
+    // Dark arcade corridor well inside the maze borders.
+    cv.fill_rect(mx + 2, my + 2, mw - 4, mh - 4, p.well);
+
+    // Classic double-line neon-blue arcade maze walls (top and bottom corridors).
+    for (wy, is_top) in [(my, true), (my + mh - 8, false)] {
+        cv.fill_rect(mx, wy, mw, 8, p.outline);
+        cv.fill_rect(mx + 2, wy + 1, mw - 4, 6, wall_main);
+        cv.fill_rect(mx + 3, wy + 2, mw - 6, 4, wall_lo);
+        cv.fill_rect(mx + 2, wy + if is_top { 1 } else { 6 }, mw - 4, 1, wall_hi);
+        // Cute corner turn notches
+        cv.fill_rect(mx + 14, wy + 2, 2, 4, wall_main);
+        cv.fill_rect(mx + mw - 16, wy + 2, 2, 4, wall_main);
+    }
+
+    // Subtle arcade HUD score text above top maze wall.
+    cv.draw_pixel_text(mx + 4, my - 9, "1UP", p.accent_hi);
+    cv.draw_pixel_text(mx + 24, my - 9, "20260", p.warm);
+    cv.draw_pixel_text(mx + mw - 36, my - 9, "PAC-MAN", wall_hi);
+
+    let cy = my + mh / 2;
+    let pac_x = 98;
+    let ghost_x = 46;
+
+    // Scrolling golden pellets ahead of Pac-Man (moving left into Pac-Man's mouth!).
+    let scroll = if playing { (step as i32 * 3) % 16 } else { 0 };
+    let mut px_dot = pac_x + 20 - scroll;
+    let mut dot_idx = 0;
+    while px_dot < mx + mw - 12 {
+        if px_dot > pac_x + 12 {
+            // Every 4th pellet is a pulsing big Power Pellet!
+            let is_power = dot_idx == 2;
+            if is_power {
+                let pulse = if playing && (step % 4) < 2 { 5.0 } else { 4.0 };
+                draw_filled_ellipse(
+                    cv,
+                    px_dot,
+                    cy,
+                    pulse,
+                    pulse,
+                    if playing && (step % 4) < 2 {
+                        power_hi
+                    } else {
+                        pellet_col
+                    },
+                    Some(p.outline),
+                );
+            } else {
+                cv.fill_rect(px_dot - 2, cy - 2, 5, 5, p.outline);
+                cv.fill_rect(px_dot - 1, cy - 1, 3, 3, pellet_col);
+                cv.pset(px_dot - 1, cy - 1, power_hi);
+            }
+        }
+        px_dot += 16;
+        dot_idx += 1;
+    }
+
+    // 1. Classic Red Ghost (Blinky) chasing Pac-Man on the left!
+    let ghost_bob = if playing {
+        match step % 4 {
+            0 | 2 => 0,
+            1 => -2,
+            _ => 1,
+        }
+    } else {
+        0
+    };
+    let gcy = cy + ghost_bob;
+    let gr = 14i32;
+    let skirt_phase = if playing { (step % 2) as i32 } else { 0 };
+
+    // Ghost dome + body + animated wavy 3-bump skirt.
+    for py in (gcy - gr - 2)..=(gcy + gr + 4) {
+        for px in (ghost_x - gr - 2)..=(ghost_x + gr + 2) {
+            let dx = px - ghost_x;
+            let dy = py - gcy;
+            let inside = if dy <= 0 {
+                (dx * dx + dy * dy) <= gr * gr
+            } else if dx.abs() <= gr {
+                // Wavy bottom skirt
+                let wave = (((dx + gr + skirt_phase * 4) / 4) & 1) * 3;
+                dy <= gr - 1 + wave
+            } else {
+                false
+            };
+            let in_outline = if dy <= 0 {
+                (dx * dx + dy * dy) <= (gr + 2) * (gr + 2)
+            } else if dx.abs() <= gr + 2 {
+                let wave = (((dx + gr + skirt_phase * 4) / 4) & 1) * 3;
+                dy <= gr + 1 + wave
+            } else {
+                false
+            };
+            if inside {
+                let col = if dx < -4 && dy < -3 {
+                    ghost_hi
+                } else if dx > 6 || dy > gr - 3 {
+                    dither_pick(px, py, ghost_main, ghost_lo, 2)
+                } else {
+                    ghost_main
+                };
+                cv.pset(px, py, col);
+            } else if in_outline {
+                cv.pset(px, py, p.outline);
+            }
+        }
+    }
+    // Ghost expressive eyes looking right toward Pac-Man.
+    for ex in [ghost_x - 4, ghost_x + 5] {
+        draw_filled_ellipse(cv, ex, gcy - 3, 3.5, 4.5, eye_white, None);
+        cv.fill_rect(ex, gcy - 4, 3, 3, pupil_blue);
+    }
+
+    // 2. Classic Yellow Chomping Pac-Man!
+    let pac_r = 17i32;
+    let mouth_deg: f32 = if playing {
+        match step % 6 {
+            0 => 42.0,
+            1 => 28.0,
+            2 => 10.0,
+            3 => 4.0,
+            4 => 18.0,
+            _ => 34.0,
+        }
+    } else {
+        26.0
+    };
+    let mouth_rad = mouth_deg.to_radians();
+
+    for py in (cy - pac_r - 2)..=(cy + pac_r + 2) {
+        for px in (pac_x - pac_r - 2)..=(pac_x + pac_r + 2) {
+            let dx = (px - pac_x) as f32;
+            let dy = (py - cy) as f32;
+            let dist = (dx * dx + dy * dy).sqrt();
+            if dist > pac_r as f32 + 2.0 {
+                continue;
+            }
+            let ang = dy.atan2(dx).abs(); // 0 is facing right (+X)
+            let in_mouth = ang < mouth_rad && dist > 1.5;
+            if in_mouth {
+                continue;
+            }
+            let near_mouth_edge =
+                dist <= pac_r as f32 + 1.5 && (ang - mouth_rad).abs() < 0.13 && dist > 1.5;
+            if dist > pac_r as f32 || near_mouth_edge {
+                cv.pset(px, py, p.outline);
+            } else {
+                let col = if dx < -3.0 && dy < -3.0 {
+                    pac_hi
+                } else if dy > 8.0 {
+                    dither_pick(px, py, pac_main, pac_lo, 2)
+                } else {
+                    pac_main
+                };
+                cv.pset(px, py, col);
+            }
+        }
+    }
+    // Cute arcade Pac-Man eye!
+    cv.fill_rect(pac_x + 1, cy - 10, 3, 4, p.outline);
+    cv.pset(pac_x + 2, cy - 9, screen_sparkle());
+}
+
 /// Render the `192 × 112` logical 16-bit pixel-art deck canvas for `style`, `theme`, `step`, and `playing`.
 pub fn render_pixel_deck_canvas(
     style: DeckStyle,
@@ -1133,6 +1315,7 @@ pub fn render_pixel_deck_canvas(
     match style {
         DeckStyle::BiliTv => render_bili_tv(&mut cv, &p, step, playing),
         DeckStyle::FallGuy => render_fall_guy(&mut cv, &p, step, playing),
+        DeckStyle::PacMan => render_pac_man(&mut cv, &p, step, playing),
         DeckStyle::Vinyl => render_vinyl(&mut cv, &p, step, playing),
         DeckStyle::Cassette => render_cassette(&mut cv, &p, step, playing),
         DeckStyle::Cd => render_cd(&mut cv, &p, step, playing),

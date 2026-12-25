@@ -148,15 +148,17 @@ pub enum DeckStyle {
     #[default]
     BiliTv,
     FallGuy,
+    PacMan,
     Vinyl,
     Cassette,
     Cd,
 }
 
 impl DeckStyle {
-    pub const ALL: [DeckStyle; 5] = [
+    pub const ALL: [DeckStyle; 6] = [
         DeckStyle::BiliTv,
         DeckStyle::FallGuy,
+        DeckStyle::PacMan,
         DeckStyle::Vinyl,
         DeckStyle::Cassette,
         DeckStyle::Cd,
@@ -166,6 +168,7 @@ impl DeckStyle {
         match self {
             DeckStyle::BiliTv => "小电视",
             DeckStyle::FallGuy => "糖豆人",
+            DeckStyle::PacMan => "吃豆人",
             DeckStyle::Vinyl => "黑胶",
             DeckStyle::Cassette => "磁带",
             DeckStyle::Cd => "CD",
@@ -176,6 +179,7 @@ impl DeckStyle {
         match self {
             DeckStyle::BiliTv => "▣",
             DeckStyle::FallGuy => "◈",
+            DeckStyle::PacMan => "◐",
             DeckStyle::Vinyl => "◉",
             DeckStyle::Cassette => "⊡",
             DeckStyle::Cd => "◎",
@@ -185,7 +189,8 @@ impl DeckStyle {
     pub fn next(self) -> Self {
         match self {
             DeckStyle::BiliTv => DeckStyle::FallGuy,
-            DeckStyle::FallGuy => DeckStyle::Vinyl,
+            DeckStyle::FallGuy => DeckStyle::PacMan,
+            DeckStyle::PacMan => DeckStyle::Vinyl,
             DeckStyle::Vinyl => DeckStyle::Cassette,
             DeckStyle::Cassette => DeckStyle::Cd,
             DeckStyle::Cd => DeckStyle::BiliTv,
@@ -196,7 +201,8 @@ impl DeckStyle {
         match self {
             DeckStyle::BiliTv => DeckStyle::Cd,
             DeckStyle::FallGuy => DeckStyle::BiliTv,
-            DeckStyle::Vinyl => DeckStyle::FallGuy,
+            DeckStyle::PacMan => DeckStyle::FallGuy,
+            DeckStyle::Vinyl => DeckStyle::PacMan,
             DeckStyle::Cassette => DeckStyle::Vinyl,
             DeckStyle::Cd => DeckStyle::Cassette,
         }

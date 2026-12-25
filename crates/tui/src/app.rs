@@ -319,7 +319,7 @@ impl SettingsField {
         match self {
             SettingsField::Theme => "切换全局配色方案（快捷键 c）",
             SettingsField::DeckStyle => {
-                "切换首页 16-bit 像素唱机：小电视 / 糖豆人 / 黑胶 / 磁带 / CD（快捷键 V）"
+                "切换首页 16-bit 像素唱机：小电视 / 糖豆人 / 吃豆人 / 黑胶 / 磁带 / CD（快捷键 V）"
             }
             SettingsField::DefaultVisualizer => "",
             SettingsField::VisualizerFps => "",
@@ -4685,7 +4685,7 @@ mod tests {
         }
         assert_eq!(app.deck_step, 2);
 
-        // V / v cycles BiliTv -> FallGuy -> Vinyl -> Cassette -> Cd -> BiliTv and persists config.
+        // V / v cycles BiliTv -> FallGuy -> PacMan -> Vinyl -> Cassette -> Cd -> BiliTv and persists config.
         assert!(matches!(
             app.handle_key(KeyEvent::new(KeyCode::Char('V'), KeyModifiers::SHIFT)),
             Action::UpdateConfig(_)
@@ -4695,6 +4695,12 @@ mod tests {
 
         assert!(matches!(
             app.handle_key(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE)),
+            Action::UpdateConfig(_)
+        ));
+        assert_eq!(app.deck_style, DeckStyle::PacMan);
+
+        assert!(matches!(
+            app.handle_key(KeyEvent::new(KeyCode::Char('V'), KeyModifiers::SHIFT)),
             Action::UpdateConfig(_)
         ));
         assert_eq!(app.deck_style, DeckStyle::Vinyl);
