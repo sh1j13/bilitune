@@ -279,7 +279,7 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
                 inner
             };
             let (now_h, cover_h): (u16, u16) = if padded.height >= 26 {
-                (12, 7)
+                (10, 7)
             } else if padded.height >= 18 {
                 (8, 6)
             } else if padded.height >= 11 {
@@ -365,19 +365,19 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
                 // Centered control button hitboxes on row 1 of controls area.
                 let ctrl = cchunks[2];
                 let cy = ctrl.y + if ctrl.height >= 2 { 1 } else { 0 };
-                let show_vol = ctrl.width >= 48;
-                let mode_w = Line::from(format!(" {} ", play_mode_badge(app.playback.play_mode)))
+                let show_vol = ctrl.width >= 42;
+                let mode_w = Line::from(format!(" {} ", play_mode_icon(app.playback.play_mode)))
                     .width() as u16;
-                let vol_w: u16 = if show_vol { 21 } else { 0 };
-                let total_w = mode_w + 1 + 4 + 1 + 5 + 1 + 4 + vol_w;
+                let vol_w: u16 = if show_vol { 19 } else { 0 };
+                let total_w = mode_w + 2 + 4 + 1 + 6 + 1 + 4 + vol_w;
                 let sx = ctrl.x + ctrl.width.saturating_sub(total_w) / 2;
                 regions.ctrl_mode = Some(Rect::new(sx, cy, mode_w, 1));
-                let px = sx + mode_w + 1;
+                let px = sx + mode_w + 2;
                 regions.ctrl_prev = Some(Rect::new(px, cy, 4, 1));
-                regions.ctrl_play = Some(Rect::new(px + 5, cy, 5, 1));
-                regions.ctrl_next = Some(Rect::new(px + 11, cy, 4, 1));
+                regions.ctrl_play = Some(Rect::new(px + 5, cy, 6, 1));
+                regions.ctrl_next = Some(Rect::new(px + 12, cy, 4, 1));
                 if show_vol {
-                    regions.ctrl_mute = Some(Rect::new(px + 18, cy, 18, 1));
+                    regions.ctrl_mute = Some(Rect::new(px + 19, cy, 16, 1));
                 }
             } else if padded.height >= 2 {
                 regions.home_deck = Some(padded);
@@ -645,16 +645,16 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
             }
         }
 
-        // Slim seek bar + clickable play mode badge + volume inside the 4-row bottom footer on non-Home pages.
+        // Slim seek bar + clickable icon-only play mode + monochrome volume inside the 4-row bottom footer on non-Home pages.
         let ft_inner = Block::default().borders(Borders::ALL).inner(transport);
         if ft_inner.height >= 2 && ft_inner.width > 20 {
-            let mode_str = format!("[{}]", play_mode_badge(app.playback.play_mode));
+            let mode_str = format!("[{}]", play_mode_icon(app.playback.play_mode));
             let mode_w = Line::from(mode_str.as_str()).width() as u16;
-            let vol_str = format!(
-                "{} {:>3}%",
-                if app.is_muted() { "🔇" } else { "🔊" },
-                (app.playback.volume * 100.0).round() as u32
-            );
+            let vol_str = if app.is_muted() {
+                "◁× 静音".to_string()
+            } else {
+                format!("◁) {:>3}%", (app.playback.volume * 100.0).round() as u32)
+            };
             let vol_w = Line::from(vol_str.as_str()).width() as u16;
             let right_w = 6 + 2 + mode_w + 2 + vol_w; // "-00:00" + "  " + mode + "  " + vol
             let sx = ft_inner.x + 1 + 6;
@@ -1385,7 +1385,7 @@ fn render_centered_lyrics(
         };
         if is_cursor {
             let ts = format_ms(line.time_ms);
-            let prefix = if is_active { "▶ " } else { "› " };
+            let prefix = if is_active { "♪ " } else { "› " };
             let text_budget = (area.width as usize).saturating_sub(20).max(8);
             let body = truncate_to_width(&line.text, text_budget);
             rows.push(
@@ -1421,7 +1421,7 @@ fn render_centered_lyrics(
                 app.playback.duration_ms,
             );
             rows.push(Line::from(karaoke_active_spans(
-                "▶ ",
+                "♪ ",
                 &line.text,
                 area.width as usize,
                 lit,
@@ -1840,7 +1840,7 @@ fn render_home_dashboard(
                     next_row += 1;
                 }
 
-                // Multi-P part badge or Bilibili Music source pill
+                // BV ID + Lyrics source (or multi-P part info) right in the card metadata
                 if next_row + 1 < rows {
                     if let Some(part_str) = part_info {
                         frame.render_widget(
@@ -1851,13 +1851,33 @@ fn render_home_dashboard(
                             Rect::new(info_x, cover_rect.y + next_row, info_w, 1),
                         );
                     } else {
+                        let bvid_str = app
+                            .playback
+                            .current_track
+                            .as_ref()
+                            .map(|t| t.id.bvid.as_str())
+                            .unwrap_or("—");
+                        let lyric_src = app
+                            .lyrics
+                            .as_ref()
+                            .filter(|d| !d.lines.is_empty())
+                            .map(|d| d.source.as_str())
+                            .unwrap_or("暂无歌词");
+                        let bvid_w = Line::from(bvid_str).width();
+                        let src_budget = iw.saturating_sub(bvid_w + 5);
+                        let mut spans = vec![Span::styled(
+                            truncate_to_width(bvid_str, iw),
+                            Style::default().fg(colors.text_muted),
+                        )];
+                        if src_budget >= 4 {
+                            spans.push(Span::styled(" · ", Style::default().fg(colors.border)));
+                            spans.push(Span::styled(
+                                truncate_to_width(lyric_src, src_budget),
+                                Style::default().fg(colors.accent),
+                            ));
+                        }
                         frame.render_widget(
-                            Paragraph::new(Line::from(Span::styled(
-                                " 哔哩音乐 ",
-                                Style::default()
-                                    .fg(colors.active_fg)
-                                    .bg(colors.active_bg),
-                            ))),
+                            Paragraph::new(Line::from(spans)),
                             Rect::new(info_x, cover_rect.y + next_row, info_w, 1),
                         );
                     }
@@ -1937,13 +1957,12 @@ fn render_home_dashboard(
                 }
             }
 
-            // Extended track info strip below the cover when tall card space is available
+            // Compact next-track strip below the cover when tall card space is available
             if let Some(sub_hdr) = regions.sub_header {
-                let extra_y = cover_rect.y + cover_rect.height + 1;
+                let extra_y = cover_rect.y + cover_rect.height;
                 let extra_avail = sub_hdr.y.saturating_sub(extra_y);
                 let pw = padded.width as usize;
-                if extra_avail >= 3 && pw >= 16 {
-                    // Subtle divider line
+                if extra_avail >= 2 && pw >= 16 {
                     frame.render_widget(
                         Paragraph::new(Span::styled(
                             "─".repeat(pw),
@@ -1951,36 +1970,6 @@ fn render_home_dashboard(
                         )),
                         Rect::new(padded.x, extra_y, padded.width, 1),
                     );
-
-                    // BV ID + Lyrics source
-                    let bvid_str = app
-                        .playback
-                        .current_track
-                        .as_ref()
-                        .map(|t| t.id.bvid.as_str())
-                        .unwrap_or("—");
-                    let lyric_src = app
-                        .lyrics
-                        .as_ref()
-                        .filter(|d| !d.lines.is_empty())
-                        .map(|d| d.source.as_str())
-                        .unwrap_or("暂无歌词");
-                    let meta_line = Line::from(vec![
-                        Span::styled("BV号 ", Style::default().fg(colors.text_muted)),
-                        Span::styled(bvid_str, Style::default().fg(colors.text_secondary)),
-                        Span::styled("  ·  ", Style::default().fg(colors.border)),
-                        Span::styled("歌词 ", Style::default().fg(colors.text_muted)),
-                        Span::styled(
-                            truncate_to_width(lyric_src, pw.saturating_sub(24).max(6)),
-                            Style::default().fg(colors.accent),
-                        ),
-                    ]);
-                    frame.render_widget(
-                        Paragraph::new(meta_line),
-                        Rect::new(padded.x, extra_y + 1, padded.width, 1),
-                    );
-
-                    // Next track preview
                     let next_text = next_queue_track_title(app)
                         .map(|t| format!("下一首：{t}"))
                         .unwrap_or_else(|| "下一首：队列末尾（按 R 开启无限漫游）".into());
@@ -1989,7 +1978,7 @@ fn render_home_dashboard(
                             truncate_to_width(&next_text, pw),
                             Style::default().fg(colors.text_muted),
                         ))),
-                        Rect::new(padded.x, extra_y + 2, padded.width, 1),
+                        Rect::new(padded.x, extra_y + 1, padded.width, 1),
                     );
                 }
             }
@@ -2195,20 +2184,20 @@ fn render_home_dashboard(
             }
 
             let cy = padded.y + padded.height - 1;
-            let mode_badge = play_mode_badge(app.playback.play_mode);
+            let mode_icon = play_mode_icon(app.playback.play_mode);
             let play_icon = match app.playback.status {
-                PlaybackStatus::Playing => " Ⅱ ",
+                PlaybackStatus::Playing => " ❚❚ ",
                 _ => " ▶ ",
             };
-            let show_vol = padded.width >= 48;
+            let show_vol = padded.width >= 42;
             let mut spans = vec![
                 Span::styled(
-                    format!(" {mode_badge} "),
+                    format!(" {mode_icon} "),
                     Style::default()
                         .fg(colors.accent)
                         .add_modifier(Modifier::BOLD),
                 ),
-                Span::raw(" "),
+                Span::raw("  "),
                 Span::styled(" |◀ ", Style::default().fg(colors.text_secondary)),
                 Span::raw(" "),
                 Span::styled(
@@ -2224,10 +2213,18 @@ fn render_home_dashboard(
             if show_vol {
                 spans.push(Span::styled("  │  ", Style::default().fg(colors.border)));
                 if app.is_muted() {
-                    spans.push(Span::styled("🔇 静音", Style::default().fg(colors.warning)));
+                    spans.push(Span::styled("◁× 静音", Style::default().fg(colors.warning)));
                 } else {
-                    let vol_bar = format_volume_bar(app);
-                    spans.push(Span::styled(vol_bar, Style::default().fg(colors.accent)));
+                    let pct = (app.playback.volume * 100.0).round() as u32;
+                    let filled = ((app.playback.volume * 6.0).round() as usize).min(6);
+                    let empty = 6 - filled;
+                    spans.push(Span::styled("◁) ", Style::default().fg(colors.text_secondary)));
+                    spans.push(Span::styled("━".repeat(filled), Style::default().fg(colors.accent)));
+                    spans.push(Span::styled("─".repeat(empty), Style::default().fg(colors.border)));
+                    spans.push(Span::styled(
+                        format!(" {:>3}%", pct),
+                        Style::default().fg(colors.text_muted),
+                    ));
                 }
             }
             frame.render_widget(
@@ -2336,7 +2333,7 @@ fn render_home_lyrics(
                 app.playback.duration_ms,
             );
             rendered.push(Line::from(karaoke_active_spans(
-                "▌ ",
+                "♪ ",
                 &line.text,
                 max_w,
                 lit,
@@ -4177,7 +4174,7 @@ fn render_theme_preview_card(
             Style::default().fg(colors.text_muted),
         )),
         Line::from(Span::styled(
-            "▶ 当前高亮歌词示例",
+            "♪ 当前高亮歌词示例",
             Style::default()
                 .fg(colors.accent)
                 .add_modifier(Modifier::BOLD),
@@ -4199,15 +4196,6 @@ fn play_mode_icon(mode: PlayMode) -> &'static str {
         PlayMode::LoopAll => "↻",
         PlayMode::LoopOne => "↻1",
         PlayMode::Shuffle => "⇄",
-    }
-}
-
-fn play_mode_badge(mode: PlayMode) -> &'static str {
-    match mode {
-        PlayMode::Sequential => "→ 顺序",
-        PlayMode::LoopAll => "↻ 循环",
-        PlayMode::LoopOne => "↻1 单曲",
-        PlayMode::Shuffle => "⇄ 随机",
     }
 }
 
@@ -4346,12 +4334,12 @@ fn render_prototype_footer(
             );
             render_seek_bar(frame.buffer_mut(), sb, pos, dur, colors);
             let rx = sb.x + sb.width + 1;
-            let mode_badge = format!("[{}]", play_mode_badge(app.playback.play_mode));
-            let vol_text = format!(
-                "{} {:>3}%",
-                if app.is_muted() { "🔇" } else { "🔊" },
-                (app.playback.volume * 100.0).round() as u32
-            );
+            let mode_badge = format!("[{}]", play_mode_icon(app.playback.play_mode));
+            let vol_text = if app.is_muted() {
+                "◁× 静音".to_string()
+            } else {
+                format!("◁) {:>3}%", (app.playback.volume * 100.0).round() as u32)
+            };
             if rx < padded.x + padded.width {
                 let right_line = Line::from(vec![
                     Span::styled(remain, Style::default().fg(colors.text_muted)),
@@ -6047,7 +6035,7 @@ mod tests {
         let compact: String = content.chars().filter(|c| !c.is_whitespace()).collect();
         assert!(compact.contains("七里香"));
         assert!(compact.contains("周杰伦"));
-        assert!(compact.contains("▶当前高亮句"));
+        assert!(compact.contains("♪当前高亮句"));
         assert!(compact.contains("相邻前一句"));
         assert!(content.contains('╭') && content.contains('♪'));
     }
