@@ -209,11 +209,52 @@ struct DeckCacheKey {
     theme: ThemePreset,
 }
 
+/// Pad a square (or rectangular) RGBA32 icon into a transparent canvas whose aspect ratio matches
+/// the target terminal cell slot (`slot_aspect = (cols * cell_aspect) / rows`), so Kitty never
+/// stretches or squishes icons regardless of font size or `cell_height`.
+fn pad_rgba_to_slot_aspect(
+    src_w: u32,
+    src_h: u32,
+    src: &[u8],
+    slot_aspect: f32,
+    fill_ratio: f32,
+) -> (u32, u32, Vec<u8>) {
+    let slot_aspect = slot_aspect.clamp(0.35, 2.5);
+    let fill_ratio = fill_ratio.clamp(0.5, 1.0);
+    let base_w = (src_w as f32 / fill_ratio).round().max(src_w as f32);
+    let base_h = (src_h as f32 / fill_ratio).round().max(src_h as f32);
+    let base_aspect = base_w / base_h;
+
+    let (out_w, out_h) = if slot_aspect < base_aspect {
+        // Slot is taller than icon -> add transparent vertical padding.
+        let w = base_w.round() as u32;
+        let h = (base_w / slot_aspect).round().max(base_h) as u32;
+        (w, h)
+    } else {
+        // Slot is wider than icon -> add transparent horizontal padding.
+        let h = base_h.round() as u32;
+        let w = (base_h * slot_aspect).round().max(base_w) as u32;
+        (w, h)
+    };
+
+    let ox = (out_w.saturating_sub(src_w)) / 2;
+    let oy = (out_h.saturating_sub(src_h)) / 2;
+    let mut dst = vec![0u8; (out_w * out_h * 4) as usize];
+    for y in 0..src_h {
+        let src_off = (y * src_w * 4) as usize;
+        let dst_off = (((oy + y) * out_w + ox) * 4) as usize;
+        let row_bytes = (src_w * 4) as usize;
+        dst[dst_off..dst_off + row_bytes].copy_from_slice(&src[src_off..src_off + row_bytes]);
+    }
+    (out_w, out_h, dst)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct IconCacheKey {
     rect: Rect,
     icon: UiIcon,
     fg: [u8; 3],
+    aspect_milli: u16,
 }
 
 fn view_to_ui_icon(v: View) -> Option<UiIcon> {
@@ -242,7 +283,7 @@ pub struct KittyOverlayManager {
     queue_icon_visible: bool,
     last_cover: Option<CoverCacheKey>,
     last_deck: Option<DeckCacheKey>,
-    last_logo: Option<(Rect, ThemePreset)>,
+    last_logo: Option<(Rect, ThemePreset, u16)>,
     last_nav_icons: [Option<IconCacheKey>; 4],
     last_vol_icon: Option<IconCacheKey>,
     last_queue_icon: Option<IconCacheKey>,
@@ -323,14 +364,18 @@ impl KittyOverlayManager {
         let theme = app.active_palette();
         let colors = theme_colors(theme);
         let cell_aspect = detect_cell_aspect();
+        let aspect_milli = (cell_aspect * 1000.0).round() as u16;
         let mut flushed = false;
 
         // 0. Top-bar pixel-art BiliTv mini-logo (Image ID 3) — visible on all main views
         if let Some(logo_rect) = regions.brand_logo {
-            let key = (logo_rect, theme);
+            let key = (logo_rect, theme, aspect_milli);
             if self.last_logo != Some(key) {
-                let (lw, lh, rgba) = render_bili_tv_logo_kitty_rgba32(theme);
-                write_kitty_rgba_image(out, LOGO_IMAGE_ID, logo_rect, lw, lh, &rgba)?;
+                let (lw, lh, raw) = render_bili_tv_logo_kitty_rgba32(theme);
+                let slot_aspect =
+                    (logo_rect.width as f32 * cell_aspect) / (logo_rect.height.max(1) as f32);
+                let (pw, ph, padded) = pad_rgba_to_slot_aspect(lw, lh, &raw, slot_aspect, 0.94);
+                write_kitty_rgba_image(out, LOGO_IMAGE_ID, logo_rect, pw, ph, &padded)?;
                 self.logo_visible = true;
                 self.last_logo = Some(key);
                 flushed = true;
@@ -352,10 +397,19 @@ impl KittyOverlayManager {
                     } else {
                         colors.text_secondary
                     });
-                    let key = IconCacheKey { rect, icon, fg };
+                    let key = IconCacheKey {
+                        rect,
+                        icon,
+                        fg,
+                        aspect_milli,
+                    };
                     if self.last_nav_icons[slot_idx].as_ref() != Some(&key) {
-                        let (iw, ih, rgba) = render_ui_icon_kitty_rgba32(icon, fg);
-                        write_kitty_rgba_image(out, img_id, rect, iw, ih, &rgba)?;
+                        let (iw, ih, raw) = render_ui_icon_kitty_rgba32(icon, fg);
+                        let slot_aspect =
+                            (rect.width as f32 * cell_aspect) / (rect.height.max(1) as f32);
+                        let (pw, ph, padded) =
+                            pad_rgba_to_slot_aspect(iw, ih, &raw, slot_aspect, 0.84);
+                        write_kitty_rgba_image(out, img_id, rect, pw, ph, &padded)?;
                         self.nav_icons_visible[slot_idx] = true;
                         self.last_nav_icons[slot_idx] = Some(key);
                         flushed = true;
@@ -389,10 +443,14 @@ impl KittyOverlayManager {
                 rect: vol_rect,
                 icon,
                 fg,
+                aspect_milli,
             };
             if self.last_vol_icon.as_ref() != Some(&key) {
-                let (iw, ih, rgba) = render_ui_icon_kitty_rgba32(icon, fg);
-                write_kitty_rgba_image(out, VOL_ICON_ID, vol_rect, iw, ih, &rgba)?;
+                let (iw, ih, raw) = render_ui_icon_kitty_rgba32(icon, fg);
+                let slot_aspect =
+                    (vol_rect.width as f32 * cell_aspect) / (vol_rect.height.max(1) as f32);
+                let (pw, ph, padded) = pad_rgba_to_slot_aspect(iw, ih, &raw, slot_aspect, 0.84);
+                write_kitty_rgba_image(out, VOL_ICON_ID, vol_rect, pw, ph, &padded)?;
                 self.vol_icon_visible = true;
                 self.last_vol_icon = Some(key);
                 flushed = true;
@@ -414,10 +472,14 @@ impl KittyOverlayManager {
                 rect: q_rect,
                 icon: UiIcon::QueueList,
                 fg,
+                aspect_milli,
             };
             if self.last_queue_icon.as_ref() != Some(&key) {
-                let (iw, ih, rgba) = render_ui_icon_kitty_rgba32(UiIcon::QueueList, fg);
-                write_kitty_rgba_image(out, QUEUE_ICON_ID, q_rect, iw, ih, &rgba)?;
+                let (iw, ih, raw) = render_ui_icon_kitty_rgba32(UiIcon::QueueList, fg);
+                let slot_aspect =
+                    (q_rect.width as f32 * cell_aspect) / (q_rect.height.max(1) as f32);
+                let (pw, ph, padded) = pad_rgba_to_slot_aspect(iw, ih, &raw, slot_aspect, 0.84);
+                write_kitty_rgba_image(out, QUEUE_ICON_ID, q_rect, pw, ph, &padded)?;
                 self.queue_icon_visible = true;
                 self.last_queue_icon = Some(key);
                 flushed = true;
