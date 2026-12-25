@@ -180,14 +180,16 @@ pub enum LibraryTab {
     Playlists,
     Favorites,
     History,
+    Collections,
 }
 
 impl LibraryTab {
-    pub const ALL: [LibraryTab; 4] = [
+    pub const ALL: [LibraryTab; 5] = [
         LibraryTab::Liked,
         LibraryTab::Playlists,
         LibraryTab::Favorites,
         LibraryTab::History,
+        LibraryTab::Collections,
     ];
 
     pub fn label(self) -> &'static str {
@@ -196,6 +198,7 @@ impl LibraryTab {
             LibraryTab::Playlists => "本地歌单",
             LibraryTab::Favorites => "B站收藏夹",
             LibraryTab::History => "最近播放",
+            LibraryTab::Collections => "收藏合集",
         }
     }
 
@@ -238,9 +241,25 @@ pub struct NewPlaylistModalState {
 }
 
 #[derive(Clone, Debug)]
+pub struct RenamePlaylistModalState {
+    pub playlist_id: i64,
+    pub name: String,
+    pub cursor: usize,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlaylistPickerMode {
+    AddSelected,
+    AddPlaying,
+    MoveFrom(i64),
+}
+
+#[derive(Clone, Debug)]
 pub struct AddToPlaylistModalState {
     pub track: Track,
     pub selected: usize,
+    pub mode: PlaylistPickerMode,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -346,9 +365,19 @@ pub enum Action {
     LoadPlaylistTracks(i64),
     CreatePlaylist(String),
     DeletePlaylist(i64),
+    RenamePlaylist {
+        playlist_id: i64,
+        name: String,
+    },
     AddToPlaylist {
         playlist_id: i64,
         playlist_name: String,
+        track: Track,
+    },
+    MoveTrackToPlaylist {
+        from_playlist_id: i64,
+        to_playlist_id: i64,
+        to_playlist_name: String,
         track: Track,
     },
     RemoveFromPlaylist {
@@ -356,6 +385,9 @@ pub enum Action {
         bvid: String,
         cid: String,
     },
+    LoadSavedCollections,
+    ToggleSaveCollection(BiliCollection),
+    RemoveSavedCollection(String),
     ToggleLike(Track),
     LoadHistory,
     SetLyricOffset(i64),
@@ -480,6 +512,14 @@ pub struct App {
     pub history_selected: usize,
     pub history_loading: bool,
 
+    // Saved Collections state
+    pub saved_collections: Vec<BiliCollection>,
+    pub saved_collection_ids: HashSet<String>,
+    pub saved_collection_selected: usize,
+    pub saved_collection_active: Option<BiliCollection>,
+    pub saved_collection_track_selected: usize,
+    pub saved_collections_loading: bool,
+
     // Settings state
     pub settings_selected: usize,
     pub editing_terminal_cmd: bool,
@@ -495,6 +535,7 @@ pub struct App {
     pub sms_modal: Option<SmsModalState>,
     pub sms_request_id: u64,
     pub new_playlist_modal: Option<NewPlaylistModalState>,
+    pub rename_playlist_modal: Option<RenamePlaylistModalState>,
     pub add_to_playlist_modal: Option<AddToPlaylistModalState>,
     pub toast: Option<Toast>,
 
@@ -579,6 +620,12 @@ impl App {
             history_tracks: Vec::new(),
             history_selected: 0,
             history_loading: false,
+            saved_collections: Vec::new(),
+            saved_collection_ids: HashSet::new(),
+            saved_collection_selected: 0,
+            saved_collection_active: None,
+            saved_collection_track_selected: 0,
+            saved_collections_loading: false,
             settings_selected: 0,
             editing_terminal_cmd: false,
             terminal_cmd_input: String::new(),
@@ -591,6 +638,7 @@ impl App {
             sms_modal: None,
             sms_request_id: 0,
             new_playlist_modal: None,
+            rename_playlist_modal: None,
             add_to_playlist_modal: None,
             toast: None,
             last_click: None,
@@ -665,6 +713,25 @@ impl App {
             || self.editing_terminal_cmd
             || self.sms_modal.is_some()
             || self.new_playlist_modal.is_some()
+            || self.rename_playlist_modal.is_some()
+    }
+
+    pub fn custom_playlists(&self) -> Vec<&Playlist> {
+        self.playlists
+            .iter()
+            .filter(|p| !p.is_builtin_liked)
+            .collect()
+    }
+
+    pub fn picker_playlists(&self) -> Vec<&Playlist> {
+        let exclude_id = match self.add_to_playlist_modal.as_ref().map(|m| m.mode) {
+            Some(PlaylistPickerMode::MoveFrom(id)) => Some(id),
+            _ => None,
+        };
+        self.playlists
+            .iter()
+            .filter(|p| !p.is_builtin_liked && Some(p.id) != exclude_id)
+            .collect()
     }
 
     pub fn set_toast(&mut self, message: impl Into<String>, is_error: bool) {
@@ -952,7 +1019,55 @@ impl App {
                     }
                 }
                 self.playlists = lists;
-                clamp_selection(&mut self.playlist_selected, self.playlists.len());
+                let custom_len = self.custom_playlists().len();
+                clamp_selection(&mut self.playlist_selected, custom_len);
+            }
+            Err(err) => self.set_toast(err, true),
+        }
+    }
+
+    pub fn apply_saved_collections(&mut self, res: Result<Vec<BiliCollection>, String>) {
+        self.saved_collections_loading = false;
+        match res {
+            Ok(cols) => {
+                self.saved_collection_ids = cols.iter().map(|c| c.id.clone()).collect();
+                if let Some(active) = self.saved_collection_active.as_mut() {
+                    if let Some(updated) = cols.iter().find(|c| c.id == active.id) {
+                        *active = updated.clone();
+                        clamp_selection(
+                            &mut self.saved_collection_track_selected,
+                            active.tracks.len(),
+                        );
+                    } else {
+                        self.saved_collection_active = None;
+                        self.saved_collection_track_selected = 0;
+                    }
+                }
+                self.saved_collections = cols;
+                clamp_selection(
+                    &mut self.saved_collection_selected,
+                    self.saved_collections.len(),
+                );
+            }
+            Err(err) => self.set_toast(err, true),
+        }
+    }
+
+    pub fn apply_collection_save_toggled(
+        &mut self,
+        collection_id: String,
+        title: String,
+        res: Result<bool, String>,
+    ) {
+        match res {
+            Ok(saved) => {
+                if saved {
+                    self.saved_collection_ids.insert(collection_id);
+                    self.set_toast(format!("已收藏合集：{title}"), false);
+                } else {
+                    self.saved_collection_ids.remove(&collection_id);
+                    self.set_toast(format!("已取消收藏合集：{title}"), false);
+                }
             }
             Err(err) => self.set_toast(err, true),
         }
@@ -1163,6 +1278,16 @@ impl App {
             self.view = target;
             self.editing_terminal_cmd = false;
             self.search_focused = false;
+            if target == View::Library {
+                if self.library_tab == LibraryTab::Playlists {
+                    self.playlist_active = None;
+                    self.playlist_tracks.clear();
+                    self.playlist_track_selected = 0;
+                } else if self.library_tab == LibraryTab::Collections {
+                    self.saved_collection_active = None;
+                    self.saved_collection_track_selected = 0;
+                }
+            }
             return self.auto_load_for_view(target);
         }
         Action::None
@@ -1170,6 +1295,14 @@ impl App {
 
     pub fn switch_library_tab(&mut self, tab: LibraryTab) -> Action {
         self.library_tab = tab;
+        if tab == LibraryTab::Playlists {
+            self.playlist_active = None;
+            self.playlist_tracks.clear();
+            self.playlist_track_selected = 0;
+        } else if tab == LibraryTab::Collections {
+            self.saved_collection_active = None;
+            self.saved_collection_track_selected = 0;
+        }
         self.auto_load_for_view(View::Library)
     }
 
@@ -1224,6 +1357,10 @@ impl App {
                     self.history_loading = true;
                     Action::LoadHistory
                 }
+                LibraryTab::Collections => {
+                    self.saved_collections_loading = true;
+                    Action::LoadSavedCollections
+                }
             },
             _ => Action::None,
         }
@@ -1268,16 +1405,90 @@ impl App {
         });
     }
 
-    fn open_add_to_playlist_modal(&mut self) -> Action {
-        let Some(track) = self.selected_track_for_action() else {
-            self.set_toast("请先选中或播放一首歌曲", false);
+    fn open_rename_playlist_modal(&mut self) -> Action {
+        if self.view != View::Library
+            || self.library_tab != LibraryTab::Playlists
+            || self.playlist_active.is_some()
+        {
+            return Action::None;
+        }
+        let Some(pl) = self.custom_playlists().get(self.playlist_selected).copied() else {
+            self.set_toast("暂无可重命名的本地歌单，按 N 可新建", false);
             return Action::None;
         };
-        if self.playlists.is_empty() {
-            self.set_toast("暂无本地歌单，请先在「本地歌单」中新建", false);
+        let cursor = pl.name.chars().count();
+        self.rename_playlist_modal = Some(RenamePlaylistModalState {
+            playlist_id: pl.id,
+            name: pl.name.clone(),
+            cursor,
+            error: None,
+        });
+        Action::None
+    }
+
+    fn open_add_selected_to_playlist_modal(&mut self) -> Action {
+        let Some(track) = self.selected_track_for_action() else {
+            self.set_toast("请先选中一首歌曲", false);
+            return Action::None;
+        };
+        if self.custom_playlists().is_empty() {
+            self.set_toast("暂无本地歌单，按 N 可随时新建歌单", false);
             return Action::LoadPlaylists;
         }
-        self.add_to_playlist_modal = Some(AddToPlaylistModalState { track, selected: 0 });
+        self.add_to_playlist_modal = Some(AddToPlaylistModalState {
+            track,
+            selected: 0,
+            mode: PlaylistPickerMode::AddSelected,
+        });
+        Action::None
+    }
+
+    fn open_add_playing_to_playlist_modal(&mut self) -> Action {
+        let Some(track) = self.playback.current_track.clone() else {
+            self.set_toast("当前没有正在播放的歌曲", false);
+            return Action::None;
+        };
+        if self.custom_playlists().is_empty() {
+            self.set_toast("暂无本地歌单，按 N 可随时新建歌单", false);
+            return Action::LoadPlaylists;
+        }
+        self.add_to_playlist_modal = Some(AddToPlaylistModalState {
+            track,
+            selected: 0,
+            mode: PlaylistPickerMode::AddPlaying,
+        });
+        Action::None
+    }
+
+    fn open_move_track_modal(&mut self) -> Action {
+        if self.view != View::Library || self.library_tab != LibraryTab::Playlists {
+            return Action::None;
+        }
+        let Some(pl) = &self.playlist_active else {
+            return Action::None;
+        };
+        let Some(track) = self
+            .playlist_tracks
+            .get(self.playlist_track_selected)
+            .cloned()
+        else {
+            self.set_toast("请先选中一首歌曲", false);
+            return Action::None;
+        };
+        let from_id = pl.id;
+        let has_other_target = self
+            .playlists
+            .iter()
+            .any(|p| !p.is_builtin_liked && p.id != from_id);
+        if !has_other_target {
+            self.set_toast("需要至少 2 个本地歌单才能移动，按 N 可新建歌单", false);
+            return Action::None;
+        }
+        self.add_to_playlist_modal = Some(AddToPlaylistModalState {
+            track,
+            selected: 0,
+            mode: PlaylistPickerMode::MoveFrom(from_id),
+        });
         Action::None
     }
 
@@ -1299,6 +1510,9 @@ impl App {
         }
         if self.new_playlist_modal.is_some() {
             return self.handle_new_playlist_modal_key(key);
+        }
+        if self.rename_playlist_modal.is_some() {
+            return self.handle_rename_playlist_modal_key(key);
         }
         if self.add_to_playlist_modal.is_some() {
             return self.handle_add_to_playlist_modal_key(key);
@@ -1398,6 +1612,13 @@ impl App {
                         self.playlist_track_selected = 0;
                         self.playlists_loading = false;
                     }
+                    View::Library
+                        if self.library_tab == LibraryTab::Collections
+                            && self.saved_collection_active.is_some() =>
+                    {
+                        self.saved_collection_active = None;
+                        self.saved_collection_track_selected = 0;
+                    }
                     _ => {}
                 }
                 Action::None
@@ -1423,8 +1644,12 @@ impl App {
                 Action::None
             }
             KeyCode::Char('f') => self.toggle_like_selected(),
+            KeyCode::Char('F') => self.toggle_save_collection_selected(),
             KeyCode::Char('R') => self.start_roam_selected(),
-            KeyCode::Char('b') => self.open_add_to_playlist_modal(),
+            KeyCode::Char('b') => self.open_add_selected_to_playlist_modal(),
+            KeyCode::Char('B') => self.open_add_playing_to_playlist_modal(),
+            KeyCode::Char('E') => self.open_rename_playlist_modal(),
+            KeyCode::Char('M') => self.open_move_track_modal(),
             KeyCode::Char('t') if self.view == View::Lyrics => {
                 self.config.show_lyric_translation = !self.config.show_lyric_translation;
                 let msg = if self.config.show_lyric_translation {
@@ -1526,11 +1751,7 @@ impl App {
             KeyCode::Char('d') | KeyCode::Delete => self.delete_selected(),
             KeyCode::Char('J') => self.move_queue_selected(1),
             KeyCode::Char('K') => self.move_queue_selected(-1),
-            KeyCode::Char('N')
-                if self.view == View::Library
-                    && self.library_tab == LibraryTab::Playlists
-                    && self.playlist_active.is_none() =>
-            {
+            KeyCode::Char('N') => {
                 self.open_new_playlist_modal();
                 Action::None
             }
@@ -1827,12 +2048,68 @@ impl App {
         }
     }
 
+    fn handle_rename_playlist_modal_key(&mut self, key: KeyEvent) -> Action {
+        if key.code == KeyCode::Esc {
+            self.rename_playlist_modal = None;
+            return Action::None;
+        }
+        let Some(modal) = self.rename_playlist_modal.as_mut() else {
+            return Action::None;
+        };
+        match key.code {
+            KeyCode::Enter => {
+                let name = modal.name.trim().to_string();
+                if name.is_empty() {
+                    modal.error = Some("歌单名称不能为空".into());
+                    return Action::None;
+                }
+                let playlist_id = modal.playlist_id;
+                self.rename_playlist_modal = None;
+                Action::RenamePlaylist { playlist_id, name }
+            }
+            KeyCode::Backspace => {
+                delete_char_before(&mut modal.name, &mut modal.cursor);
+                modal.error = None;
+                Action::None
+            }
+            KeyCode::Delete => {
+                delete_char_at(&mut modal.name, modal.cursor);
+                modal.error = None;
+                Action::None
+            }
+            KeyCode::Left => {
+                modal.cursor = modal.cursor.saturating_sub(1);
+                Action::None
+            }
+            KeyCode::Right => {
+                let len = modal.name.chars().count();
+                modal.cursor = (modal.cursor + 1).min(len);
+                Action::None
+            }
+            KeyCode::Home => {
+                modal.cursor = 0;
+                Action::None
+            }
+            KeyCode::End => {
+                modal.cursor = modal.name.chars().count();
+                Action::None
+            }
+            KeyCode::Char(ch) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                insert_char_at(&mut modal.name, &mut modal.cursor, ch);
+                modal.error = None;
+                Action::None
+            }
+            _ => Action::None,
+        }
+    }
+
     fn handle_add_to_playlist_modal_key(&mut self, key: KeyEvent) -> Action {
         if key.code == KeyCode::Esc {
             self.add_to_playlist_modal = None;
             return Action::None;
         }
-        let len = self.playlists.len();
+        let targets: Vec<Playlist> = self.picker_playlists().into_iter().cloned().collect();
+        let len = targets.len();
         let Some(modal) = self.add_to_playlist_modal.as_mut() else {
             return Action::None;
         };
@@ -1846,16 +2123,29 @@ impl App {
                 Action::None
             }
             KeyCode::Enter => {
-                let Some(pl) = self.playlists.get(modal.selected).cloned() else {
+                let Some(pl) = targets.get(modal.selected).cloned() else {
                     self.add_to_playlist_modal = None;
                     return Action::None;
                 };
                 let track = modal.track.clone();
+                let mode = modal.mode;
                 self.add_to_playlist_modal = None;
-                Action::AddToPlaylist {
-                    playlist_id: pl.id,
-                    playlist_name: pl.name,
-                    track,
+                match mode {
+                    PlaylistPickerMode::AddSelected | PlaylistPickerMode::AddPlaying => {
+                        Action::AddToPlaylist {
+                            playlist_id: pl.id,
+                            playlist_name: pl.name,
+                            track,
+                        }
+                    }
+                    PlaylistPickerMode::MoveFrom(from_playlist_id) => {
+                        Action::MoveTrackToPlaylist {
+                            from_playlist_id,
+                            to_playlist_id: pl.id,
+                            to_playlist_name: pl.name,
+                            track,
+                        }
+                    }
                 }
             }
             _ => Action::None,
@@ -2155,11 +2445,27 @@ impl App {
                             delta,
                         );
                     } else {
-                        step_index(&mut self.playlist_selected, self.playlists.len(), delta);
+                        let len = self.custom_playlists().len();
+                        step_index(&mut self.playlist_selected, len, delta);
                     }
                 }
                 LibraryTab::History => {
                     step_index(&mut self.history_selected, self.history_tracks.len(), delta);
+                }
+                LibraryTab::Collections => {
+                    if let Some(col) = &self.saved_collection_active {
+                        step_index(
+                            &mut self.saved_collection_track_selected,
+                            col.tracks.len(),
+                            delta,
+                        );
+                    } else {
+                        step_index(
+                            &mut self.saved_collection_selected,
+                            self.saved_collections.len(),
+                            delta,
+                        );
+                    }
                 }
             },
             View::Settings => {
@@ -2229,12 +2535,29 @@ impl App {
                     }
                 }
                 LibraryTab::History => self.history_tracks.get(self.history_selected).cloned(),
+                LibraryTab::Collections => {
+                    if let Some(col) = &self.saved_collection_active {
+                        col.tracks
+                            .get(self.saved_collection_track_selected)
+                            .cloned()
+                    } else {
+                        self.saved_collections
+                            .get(self.saved_collection_selected)
+                            .and_then(|c| c.tracks.first().cloned())
+                    }
+                }
             },
             View::Account | View::Settings | View::Lyrics => self.playback.current_track.clone(),
         }
     }
 
     fn toggle_like_selected(&mut self) -> Action {
+        if self.view == View::Search
+            && self.search_tab == SearchTab::Playlist
+            && self.search_active_collection.is_none()
+        {
+            return self.toggle_save_collection_selected();
+        }
         let target = match self.view {
             View::Discover | View::Lyrics | View::Settings | View::Account => self
                 .playback
@@ -2249,6 +2572,30 @@ impl App {
             Action::ToggleLike(track)
         } else {
             self.set_toast("请先播放或选中一首歌曲", false);
+            Action::None
+        }
+    }
+
+    fn toggle_save_collection_selected(&mut self) -> Action {
+        let col = if self.view == View::Search && self.search_tab == SearchTab::Playlist {
+            self.search_active_collection.clone().or_else(|| {
+                self.search_collections
+                    .get(self.search_collection_selected)
+                    .cloned()
+            })
+        } else if self.view == View::Library && self.library_tab == LibraryTab::Collections {
+            self.saved_collection_active.clone().or_else(|| {
+                self.saved_collections
+                    .get(self.saved_collection_selected)
+                    .cloned()
+            })
+        } else {
+            None
+        };
+        if let Some(col) = col {
+            Action::ToggleSaveCollection(col)
+        } else {
+            self.set_toast("请在「歌单/合集」中选中一个合集再收藏", false);
             Action::None
         }
     }
@@ -2319,12 +2666,23 @@ impl App {
                         } else {
                             Action::None
                         }
-                    } else if let Some(pl) = self.playlists.get(self.playlist_selected) {
-                        if pl.is_builtin_liked {
-                            self.set_toast("默认「我喜欢的」歌单不可删除", true);
-                            Action::None
+                    } else if let Some(pl) =
+                        self.custom_playlists().get(self.playlist_selected).copied()
+                    {
+                        Action::DeletePlaylist(pl.id)
+                    } else {
+                        Action::None
+                    }
+                }
+                LibraryTab::Collections => {
+                    if self.saved_collection_active.is_none() {
+                        if let Some(col) = self
+                            .saved_collections
+                            .get(self.saved_collection_selected)
+                        {
+                            Action::RemoveSavedCollection(col.id.clone())
                         } else {
-                            Action::DeletePlaylist(pl.id)
+                            Action::None
                         }
                     } else {
                         Action::None
@@ -2394,6 +2752,10 @@ impl App {
                     self.history_loading = true;
                     Action::LoadHistory
                 }
+                LibraryTab::Collections => {
+                    self.saved_collections_loading = true;
+                    Action::LoadSavedCollections
+                }
             },
             _ => Action::None,
         }
@@ -2409,35 +2771,38 @@ impl App {
                             .cloned()
                             .map(Action::PlayTrack)
                             .unwrap_or(Action::None)
+                    } else if self.toplist_tracks.is_empty() {
+                        Action::None
                     } else {
-                        self.toplist_tracks
-                            .get(self.toplist_selected)
-                            .cloned()
-                            .map(|t| Action::PlayTracks {
-                                tracks: vec![t],
-                                start_index: 0,
-                            })
-                            .unwrap_or(Action::None)
+                        let start_index = self.toplist_selected.min(self.toplist_tracks.len() - 1);
+                        Action::PlayTracks {
+                            tracks: self.toplist_tracks.clone(),
+                            start_index,
+                        }
                     }
                 }
-                DiscoverTab::Toplist => self
-                    .toplist_tracks
-                    .get(self.toplist_selected)
-                    .cloned()
-                    .map(|t| Action::PlayTracks {
-                        tracks: vec![t],
-                        start_index: 0,
-                    })
-                    .unwrap_or(Action::None),
-                DiscoverTab::RegionRcmd => self
-                    .region_tracks
-                    .get(self.region_selected)
-                    .cloned()
-                    .map(|t| Action::PlayTracks {
-                        tracks: vec![t],
-                        start_index: 0,
-                    })
-                    .unwrap_or(Action::None),
+                DiscoverTab::Toplist => {
+                    if self.toplist_tracks.is_empty() {
+                        Action::None
+                    } else {
+                        let start_index = self.toplist_selected.min(self.toplist_tracks.len() - 1);
+                        Action::PlayTracks {
+                            tracks: self.toplist_tracks.clone(),
+                            start_index,
+                        }
+                    }
+                }
+                DiscoverTab::RegionRcmd => {
+                    if self.region_tracks.is_empty() {
+                        Action::None
+                    } else {
+                        let start_index = self.region_selected.min(self.region_tracks.len() - 1);
+                        Action::PlayTracks {
+                            tracks: self.region_tracks.clone(),
+                            start_index,
+                        }
+                    }
+                }
             },
             View::Search => {
                 if self.search_tab == SearchTab::Local {
@@ -2477,14 +2842,16 @@ impl App {
                         Action::None
                     }
                 } else if self.search_showing_hot_tracks() {
-                    self.toplist_tracks
-                        .get(self.search_empty_selected)
-                        .cloned()
-                        .map(|t| Action::PlayTracks {
-                            tracks: vec![t],
-                            start_index: 0,
-                        })
-                        .unwrap_or(Action::None)
+                    if self.toplist_tracks.is_empty() {
+                        Action::None
+                    } else {
+                        let start_index =
+                            self.search_empty_selected.min(self.toplist_tracks.len() - 1);
+                        Action::PlayTracks {
+                            tracks: self.toplist_tracks.clone(),
+                            start_index,
+                        }
+                    }
                 } else if !self.search_results.is_empty() {
                     let start_index = self.search_selected.min(self.search_results.len() - 1);
                     Action::PlayTracks {
@@ -2575,7 +2942,9 @@ impl App {
                                 start_index,
                             }
                         }
-                    } else if let Some(pl) = self.playlists.get(self.playlist_selected).cloned() {
+                    } else if let Some(pl) =
+                        self.custom_playlists().get(self.playlist_selected).copied().cloned()
+                    {
                         let id = pl.id;
                         self.playlist_active = Some(pl);
                         self.playlist_tracks.clear();
@@ -2586,15 +2955,42 @@ impl App {
                         Action::None
                     }
                 }
-                LibraryTab::History => self
-                    .history_tracks
-                    .get(self.history_selected)
-                    .cloned()
-                    .map(|t| Action::PlayTracks {
-                        tracks: vec![t],
-                        start_index: 0,
-                    })
-                    .unwrap_or(Action::None),
+                LibraryTab::History => {
+                    if self.history_tracks.is_empty() {
+                        Action::None
+                    } else {
+                        let start_index = self.history_selected.min(self.history_tracks.len() - 1);
+                        Action::PlayTracks {
+                            tracks: self.history_tracks.clone(),
+                            start_index,
+                        }
+                    }
+                }
+                LibraryTab::Collections => {
+                    if let Some(col) = &self.saved_collection_active {
+                        if col.tracks.is_empty() {
+                            Action::None
+                        } else {
+                            let start_index = self
+                                .saved_collection_track_selected
+                                .min(col.tracks.len() - 1);
+                            Action::PlayTracks {
+                                tracks: col.tracks.clone(),
+                                start_index,
+                            }
+                        }
+                    } else if let Some(col) = self
+                        .saved_collections
+                        .get(self.saved_collection_selected)
+                        .cloned()
+                    {
+                        self.saved_collection_active = Some(col);
+                        self.saved_collection_track_selected = 0;
+                        Action::None
+                    } else {
+                        Action::None
+                    }
+                }
             },
             View::Account => {
                 if !self.auth_status.logged_in {
@@ -2690,6 +3086,18 @@ impl App {
                 }
                 LibraryTab::Playlists if self.playlist_active.is_some() => {
                     self.playlist_tracks.clone()
+                }
+                LibraryTab::Collections => {
+                    if let Some(col) = &self.saved_collection_active {
+                        col.tracks.clone()
+                    } else if let Some(col) = self
+                        .saved_collections
+                        .get(self.saved_collection_selected)
+                    {
+                        col.tracks.clone()
+                    } else {
+                        return Action::None;
+                    }
                 }
                 _ => return Action::None,
             },
@@ -2815,6 +3223,7 @@ impl App {
         if self.qr_modal.is_some()
             || self.sms_modal.is_some()
             || self.new_playlist_modal.is_some()
+            || self.rename_playlist_modal.is_some()
             || self.add_to_playlist_modal.is_some()
             || self.help_open
             || self.fullscreen_visualizer
@@ -2937,11 +3346,7 @@ impl App {
 
                 for (rect, tab) in &regions.library_tab_hits {
                     if rect_contains(*rect, x, y) && self.view == View::Library {
-                        if self.library_tab != *tab {
-                            self.library_tab = *tab;
-                            return self.auto_load_for_view(View::Library);
-                        }
-                        return Action::None;
+                        return self.switch_library_tab(*tab);
                     }
                 }
 
@@ -3039,10 +3444,17 @@ impl App {
                     if self.playlist_active.is_some() {
                         self.playlist_tracks.len()
                     } else {
-                        self.playlists.len()
+                        self.custom_playlists().len()
                     }
                 }
                 LibraryTab::History => self.history_tracks.len(),
+                LibraryTab::Collections => {
+                    if let Some(col) = &self.saved_collection_active {
+                        col.tracks.len()
+                    } else {
+                        self.saved_collections.len()
+                    }
+                }
             },
             View::Settings => SettingsField::ALL.len(),
             View::Account | View::Lyrics => 0,
@@ -3096,6 +3508,13 @@ impl App {
                     }
                 }
                 LibraryTab::History => self.history_selected,
+                LibraryTab::Collections => {
+                    if self.saved_collection_active.is_some() {
+                        self.saved_collection_track_selected
+                    } else {
+                        self.saved_collection_selected
+                    }
+                }
             },
             View::Settings => self.settings_selected,
             View::Account | View::Lyrics => 0,
@@ -3149,6 +3568,13 @@ impl App {
                     }
                 }
                 LibraryTab::History => self.history_selected = idx,
+                LibraryTab::Collections => {
+                    if self.saved_collection_active.is_some() {
+                        self.saved_collection_track_selected = idx;
+                    } else {
+                        self.saved_collection_selected = idx;
+                    }
+                }
             },
             View::Settings => self.settings_selected = idx,
             View::Account | View::Lyrics => {}
@@ -3775,24 +4201,36 @@ mod tests {
             },
         ];
 
-        // Built-in playlist cannot be deleted.
+        // Built-in "我喜欢的" is excluded from 本地歌单, so index 0 is the custom playlist (id=2).
+        assert_eq!(app.custom_playlists().len(), 1);
         app.playlist_selected = 0;
+
+        // Rename custom playlist with `E`.
         assert_eq!(
-            app.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE)),
+            app.handle_key(KeyEvent::new(KeyCode::Char('E'), KeyModifiers::SHIFT)),
             Action::None
         );
-        assert!(app.toast.as_ref().unwrap().is_error);
+        assert!(app.rename_playlist_modal.is_some());
+        assert!(app.is_text_input_focused());
+        assert_eq!(
+            app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            Action::RenamePlaylist {
+                playlist_id: 2,
+                name: "深夜歌单".into(),
+            }
+        );
+        assert!(app.rename_playlist_modal.is_none());
 
         // Custom playlist can be deleted.
-        app.playlist_selected = 1;
         assert_eq!(
             app.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE)),
             Action::DeletePlaylist(2)
         );
 
-        // Open create modal with `C` and verify focus guard.
+        // Open create modal globally with `N` from Discover and verify focus guard.
+        app.view = View::Discover;
         assert_eq!(
-            app.handle_key(KeyEvent::new(KeyCode::Char('C'), KeyModifiers::NONE)),
+            app.handle_key(KeyEvent::new(KeyCode::Char('N'), KeyModifiers::SHIFT)),
             Action::None
         );
         assert!(app.new_playlist_modal.is_some());
@@ -3809,7 +4247,9 @@ mod tests {
         );
         assert!(app.new_playlist_modal.is_none());
 
-        // Inside playlist level: `d` removes track, `Esc` goes back.
+        // Inside playlist level: `d` removes track, switching tab resets active playlist.
+        app.view = View::Library;
+        app.library_tab = LibraryTab::Playlists;
         let track = sample_track("BV1pl", "77", "Track");
         app.playlist_active = Some(app.playlists[1].clone());
         app.playlist_tracks = vec![track.clone()];
@@ -3822,10 +4262,8 @@ mod tests {
                 cid: "77".into(),
             }
         );
-        assert_eq!(
-            app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
-            Action::None
-        );
+        let _ = app.switch_library_tab(LibraryTab::Liked);
+        let _ = app.switch_library_tab(LibraryTab::Playlists);
         assert!(app.playlist_active.is_none());
     }
 
@@ -3934,9 +4372,9 @@ mod tests {
         assert_eq!(app.library_tab, LibraryTab::Liked);
         assert_eq!(
             app.handle_key(KeyEvent::new(KeyCode::Char('['), KeyModifiers::NONE)),
-            Action::LoadHistory
+            Action::LoadSavedCollections
         );
-        assert_eq!(app.library_tab, LibraryTab::History);
+        assert_eq!(app.library_tab, LibraryTab::Collections);
         assert_eq!(
             app.handle_key(KeyEvent::new(KeyCode::Char('5'), KeyModifiers::NONE)),
             Action::None
@@ -3970,22 +4408,39 @@ mod tests {
             },
         ];
 
+        // `b` adds selected track from search list to custom playlist (我喜欢的 is excluded).
         assert_eq!(
             app.handle_key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::NONE)),
             Action::None
         );
         assert!(app.add_to_playlist_modal.is_some());
-        app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
         let act = app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert_eq!(
             act,
             Action::AddToPlaylist {
                 playlist_id: 5,
                 playlist_name: "跑步音乐".into(),
-                track,
+                track: track.clone(),
             }
         );
         assert!(app.add_to_playlist_modal.is_none());
+
+        // `B` adds currently playing track (distinct from selected track).
+        let playing = sample_track("BV1now", "22", "PlayingNow");
+        app.playback.current_track = Some(playing.clone());
+        assert_eq!(
+            app.handle_key(KeyEvent::new(KeyCode::Char('B'), KeyModifiers::SHIFT)),
+            Action::None
+        );
+        assert!(app.add_to_playlist_modal.is_some());
+        assert_eq!(
+            app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            Action::AddToPlaylist {
+                playlist_id: 5,
+                playlist_name: "跑步音乐".into(),
+                track: playing,
+            }
+        );
     }
 
     #[test]
@@ -4178,8 +4633,8 @@ mod tests {
         assert_eq!(
             app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
             Action::PlayTracks {
-                tracks: vec![t2.clone()],
-                start_index: 0,
+                tracks: vec![t1.clone(), t2.clone()],
+                start_index: 1,
             }
         );
 
@@ -4192,7 +4647,7 @@ mod tests {
         assert_eq!(
             app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
             Action::PlayTracks {
-                tracks: vec![t1],
+                tracks: vec![t1, t2],
                 start_index: 0,
             }
         );
@@ -4272,7 +4727,7 @@ mod tests {
         let t2 = sample_track("BV1b", "2", "歌二");
         let t3 = sample_track("BV1c", "3", "歌三");
 
-        // 1) Single track from Discover -> Toplist replaces queue with 1 track.
+        // 1) Discover -> Toplist plays the full toplist starting from selected track.
         app.view = View::Discover;
         app.discover_tab = DiscoverTab::Toplist;
         app.toplist_tracks = vec![t1.clone(), t2.clone()];
@@ -4280,8 +4735,8 @@ mod tests {
         assert_eq!(
             app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
             Action::PlayTracks {
-                tracks: vec![t2.clone()],
-                start_index: 0,
+                tracks: vec![t1.clone(), t2.clone()],
+                start_index: 1,
             }
         );
 

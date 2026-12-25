@@ -11,8 +11,9 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, List, ListItem, Paragraph, Wrap};
 
 use crate::app::{
-    AddToPlaylistModalState, App, DiscoverTab, LibraryTab, NewPlaylistModalState, SearchTab,
-    SettingsField, SmsModalState, SmsStep, View, format_offset_ms,
+    AddToPlaylistModalState, App, DiscoverTab, LibraryTab, NewPlaylistModalState,
+    PlaylistPickerMode, RenamePlaylistModalState, SearchTab, SettingsField, SmsModalState, SmsStep,
+    View, format_offset_ms,
 };
 use crate::cover_art::{render_cover_halfblock, render_cover_placeholder};
 use crate::kitty_gfx::fit_centered_rect;
@@ -117,6 +118,10 @@ fn has_track_table_header(app: &App) -> bool {
                     && !app.fav_items.is_empty()
             }
             LibraryTab::History => !app.history_loading && !app.history_tracks.is_empty(),
+            LibraryTab::Collections => {
+                !app.saved_collections_loading
+                    && (app.saved_collection_active.is_some() || !app.saved_collections.is_empty())
+            }
         },
         View::Pages | View::Account | View::Settings | View::Lyrics => false,
     }
@@ -743,6 +748,8 @@ pub fn render(frame: &mut Frame<'_>, app: &mut App) {
         render_sms_modal(frame, area, sms, &colors);
     } else if let Some(modal) = &app.new_playlist_modal {
         render_new_playlist_modal(frame, area, modal, &colors);
+    } else if let Some(modal) = &app.rename_playlist_modal {
+        render_rename_playlist_modal(frame, area, modal, &colors);
     } else if let Some(modal) = &app.add_to_playlist_modal {
         render_add_to_playlist_modal(frame, area, modal, app, &colors);
     } else if let Some(qr) = &app.qr_modal {
@@ -2378,6 +2385,7 @@ fn render_library_view(
         LibraryTab::Playlists => render_playlists_view(frame, &inner_regions, app, colors),
         LibraryTab::Favorites => render_favorites_view(frame, &inner_regions, app, colors),
         LibraryTab::History => render_history_view(frame, &inner_regions, app, colors),
+        LibraryTab::Collections => render_saved_collections_view(frame, &inner_regions, app, colors),
     }
 }
 
@@ -2602,7 +2610,11 @@ fn render_playlists_view(
             render_list_footer(
                 frame,
                 footer_area,
-                &format!("{} · 共 {} 首   [Esc] 返回歌单列表", pl.name, app.playlist_tracks.len()),
+                &format!(
+                    "{} · 共 {} 首   [回车]从此处播整单  [M]移到其他歌单  [d]移出  [Esc]返回歌单",
+                    pl.name,
+                    app.playlist_tracks.len()
+                ),
                 colors,
             );
         }
@@ -2617,9 +2629,10 @@ fn render_playlists_view(
         );
         return;
     }
-    if app.playlists.is_empty() {
+    let custom_playlists = app.custom_playlists();
+    if custom_playlists.is_empty() {
         frame.render_widget(
-            Paragraph::new(" 暂无本地歌单，按 C 新建歌单。")
+            Paragraph::new(" 暂无本地歌单，在任意页面按 N 可随时新建歌单。")
                 .style(Style::default().fg(colors.text_muted)),
             regions.main_list,
         );
@@ -2629,8 +2642,7 @@ fn render_playlists_view(
     let stride = regions.list_item_height.max(1) as usize;
     let vis_items = (regions.main_list.height as usize / stride).max(1);
     let w = regions.main_list.width as usize;
-    let items: Vec<ListItem<'_>> = app
-        .playlists
+    let items: Vec<ListItem<'_>> = custom_playlists
         .iter()
         .skip(regions.list_scroll_offset)
         .take(vis_items)
@@ -2638,11 +2650,7 @@ fn render_playlists_view(
         .map(|(visible_i, pl)| {
             let idx = regions.list_scroll_offset + visible_i;
             let is_sel = idx == app.playlist_selected;
-            let kind = if pl.is_builtin_liked {
-                "默认收藏歌单  ·  按回车打开"
-            } else {
-                "本地自建歌单  ·  按回车打开 / 按 d 删除"
-            };
+            let kind = "本地自建歌单  ·  按回车打开 / 按 E 重命名 / 按 d 删除";
             let right = format!("{} 首", pl.track_count);
             build_card_list_item(
                 CardItemSpec {
@@ -2650,7 +2658,7 @@ fn render_playlists_view(
                     is_selected: is_sel,
                     is_playing: false,
                     title: &pl.name,
-                    liked: pl.is_builtin_liked,
+                    liked: false,
                     subtitle: kind,
                     right_label: &right,
                     width: w,
@@ -2666,7 +2674,150 @@ fn render_playlists_view(
         render_list_footer(
             frame,
             footer_area,
-            &format!("共 {} 个本地歌单   [回车] 打开  [C] 新建  [d] 删除", app.playlists.len()),
+            &format!(
+                "共 {} 个本地歌单   [回车]打开  [N]新建  [E]重命名  [d]删除",
+                custom_playlists.len()
+            ),
+            colors,
+        );
+    }
+}
+
+fn render_saved_collections_view(
+    frame: &mut Frame<'_>,
+    regions: &LayoutRegions,
+    app: &App,
+    colors: &ThemeColors,
+) {
+    if let Some(col) = &app.saved_collection_active {
+        if let Some(header_area) = regions.table_header {
+            let title_text = format!(
+                " ◀ {} · {} · 共 {} 首",
+                col.title,
+                col.owner.name,
+                col.tracks.len()
+            );
+            let right_hint = "[Esc] 返回收藏合集 ";
+            let max_left =
+                (header_area.width as usize).saturating_sub(Line::from(right_hint).width() + 2);
+            let left_str = truncate_to_width(&title_text, max_left);
+            let pad = (header_area.width as usize)
+                .saturating_sub(Line::from(left_str.as_str()).width())
+                .saturating_sub(Line::from(right_hint).width());
+            let line = Line::from(vec![
+                Span::styled(
+                    left_str,
+                    Style::default()
+                        .fg(colors.accent)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::raw(" ".repeat(pad)),
+                Span::styled(right_hint, Style::default().fg(colors.text_muted)),
+            ]);
+            frame.render_widget(Paragraph::new(line), header_area);
+        }
+
+        if col.tracks.is_empty() {
+            frame.render_widget(
+                Paragraph::new(" 该合集暂无曲目，按 Esc 返回收藏合集。")
+                    .style(Style::default().fg(colors.text_muted)),
+                regions.main_list,
+            );
+        } else {
+            render_track_table(
+                frame,
+                None,
+                regions.main_list,
+                regions.list_scroll_offset,
+                &col.tracks,
+                Some(app.saved_collection_track_selected),
+                None,
+                app,
+                colors,
+            );
+        }
+        if let Some(footer_area) = regions.list_footer {
+            render_list_footer(
+                frame,
+                footer_area,
+                &format!(
+                    "{} · {} · 共 {} 首   [回车]从此处播整集  [A]从头播整集  [s]顺序/循环/随机  [Esc]返回",
+                    col.title,
+                    col.owner.name,
+                    col.tracks.len()
+                ),
+                colors,
+            );
+        }
+        return;
+    }
+
+    if app.saved_collections_loading {
+        frame.render_widget(
+            Paragraph::new(" 正在加载收藏合集...")
+                .style(Style::default().fg(colors.accent_alt)),
+            regions.main_list,
+        );
+        return;
+    }
+    if app.saved_collections.is_empty() {
+        frame.render_widget(
+            Paragraph::new(" 暂无收藏合集，在「搜索 → 歌单/合集」中按 f / F 可收藏喜欢的合集。")
+                .style(Style::default().fg(colors.text_muted)),
+            regions.main_list,
+        );
+        return;
+    }
+
+    let stride = regions.list_item_height.max(1) as usize;
+    let vis_items = (regions.main_list.height as usize / stride).max(1);
+    let w = regions.main_list.width as usize;
+    let items: Vec<ListItem<'_>> = app
+        .saved_collections
+        .iter()
+        .skip(regions.list_scroll_offset)
+        .take(vis_items)
+        .enumerate()
+        .map(|(visible_i, col)| {
+            let idx = regions.list_scroll_offset + visible_i;
+            let is_sel = idx == app.saved_collection_selected;
+            let preview = col
+                .tracks
+                .first()
+                .map(|t| format!("含：{}", t.title))
+                .unwrap_or_default();
+            let subtitle = if preview.is_empty() {
+                format!("UP 主：{}  ·  {}", col.owner.name, col.kind.label())
+            } else {
+                format!("UP 主：{}  ·  {}  ·  {preview}", col.owner.name, col.kind.label())
+            };
+            let right = format!("{} 首", col.tracks.len());
+            build_card_list_item(
+                CardItemSpec {
+                    index: idx,
+                    is_selected: is_sel,
+                    is_playing: false,
+                    title: &col.title,
+                    liked: true,
+                    subtitle: &subtitle,
+                    right_label: &right,
+                    width: w,
+                    stride,
+                    dimmed_tags: false,
+                },
+                colors,
+            )
+        })
+        .collect();
+    frame.render_widget(List::new(items), regions.main_list);
+    if let Some(footer_area) = regions.list_footer {
+        render_list_footer(
+            frame,
+            footer_area,
+            &format!(
+                "收藏合集 · 共 {} 个   [回车]展开选歌  [A]整集播放  [d]取消收藏  [s]顺序/循环/随机",
+                app.saved_collections.len()
+            ),
             colors,
         );
     }
@@ -3338,7 +3489,7 @@ fn render_search_collections_view(
                     is_selected: is_sel,
                     is_playing: false,
                     title: &col.title,
-                    liked: false,
+                    liked: app.saved_collection_ids.contains(&col.id),
                     subtitle: &subtitle,
                     right_label: &right,
                     width: w,
@@ -3356,7 +3507,7 @@ fn render_search_collections_view(
             frame,
             footer_area,
             &format!(
-                "歌单/合集 · 第 {} 页 · 共 {} 个合集   [回车]展开选歌  [A]整集播放  [s]顺序/循环/随机",
+                "歌单/合集 · 第 {} 页 · 共 {} 个合集   [回车]展开选歌  [A]整集播放  [f/F]收藏合集  [s]顺序/循环/随机",
                 app.search_page,
                 app.search_collections.len()
             ),
@@ -4032,33 +4183,44 @@ fn format_volume_bar(app: &App) -> String {
 fn context_shortcut_footer(app: &App) -> &'static str {
     match app.view {
         View::Discover => {
-            "[回车]播放 [a]入队 [f]喜欢 [R]漫游 [[/]]切页签 [</>]翻页 [l]歌词 [?]帮助"
+            "[回车]播列表 [b]选中加歌单 [B]当前播加歌单 [N]新建歌单 [f]喜欢 [R]漫游 [?]帮助"
         }
         View::Search => {
             if app.search_focused {
                 "[回车]提交搜索  [Esc]退出输入"
             } else if app.search_tab == SearchTab::Playlist {
                 if app.search_active_collection.is_some() {
-                    "[回车]从此处播整集 [A]从头播整集 [s]顺序/循环/随机 [Esc]返回合集"
+                    "[回车]从此处播整集 [A]从头播整集 [F]收藏合集 [b]选中加歌单 [Esc]返回合集"
                 } else {
-                    "[/]搜索 [回车]展开合集 [A]整集播放 [s]顺序/循环/随机 [</>]翻页"
+                    "[/]搜索 [回车]展开合集 [A]整集播放 [f/F]收藏合集 [s]顺序/循环/随机 [</>]翻页"
                 }
             } else {
-                "[/]搜索 [回车]播放 [a]入队 [f]喜欢 [P]分集 [</>]翻页 [l]歌词 [?]帮助"
+                "[/]搜索 [回车]播搜索列表 [b]选中加歌单 [B]当前播加歌单 [N]新建歌单 [f]喜欢 [?]帮助"
             }
         }
         View::Library => match app.library_tab {
             LibraryTab::Liked => {
-                "[回车]播整单 [A]从头播 [f/d]取消喜欢 [s]顺序/循环/随机 [[/]]切分类 [?]帮助"
+                "[回车]播整单 [A]从头播 [b]加歌单 [f/d]取消喜欢 [N]新建歌单 [[/]]切分类 [?]帮助"
             }
             LibraryTab::Playlists => {
-                "[回车]打开/播放 [C]新建 [d]删除 [a]入队 [[/]]切分类 [?]帮助"
+                if app.playlist_active.is_some() {
+                    "[回车]播整单 [A]从头播 [M]移到其他歌单 [d]移出 [N]新建歌单 [Esc]返回"
+                } else {
+                    "[回车]打开歌单 [N]新建歌单 [E]重命名 [d]删除 [[/]]切分类 [?]帮助"
+                }
             }
             LibraryTab::Favorites => {
-                "[回车]打开/播放 [i]转存歌单 [a]入队 [</>]翻页 [[/]]切分类 [?]帮助"
+                "[回车]打开/播整单 [i]转存歌单 [b]加歌单 [N]新建歌单 [</>]翻页 [[/]]切分类"
             }
             LibraryTab::History => {
-                "[回车]播放 [a]入队 [f]喜欢 [b]歌单 [[/]]切分类 [?]帮助"
+                "[回车]播历史列表 [b]选中加歌单 [B]当前播加歌单 [f]喜欢 [N]新建歌单 [[/]]切分类"
+            }
+            LibraryTab::Collections => {
+                if app.saved_collection_active.is_some() {
+                    "[回车]从此处播整集 [A]从头播整集 [b]选中加歌单 [s]模式 [Esc]返回收藏合集"
+                } else {
+                    "[回车]展开合集 [A]整集播放 [d]取消收藏 [s]顺序/循环/随机 [[/]]切分类"
+                }
             }
         },
         View::Queue => "[回车]播放 [d]移除 [J/K]排序 [C]清空 [s]模式 [5]歌词 [?]帮助",
@@ -4791,6 +4953,79 @@ fn render_new_playlist_modal(
     );
 }
 
+fn render_rename_playlist_modal(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    modal: &RenamePlaylistModalState,
+    colors: &ThemeColors,
+) {
+    let popup = centered_rect(area, 50.min(area.width), 9.min(area.height));
+    frame.render_widget(Clear, popup);
+    let block = Block::default()
+        .title(Span::styled(
+            " 重命名本地歌单 ",
+            Style::default()
+                .fg(colors.accent)
+                .add_modifier(Modifier::BOLD),
+        ))
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(colors.border_focused));
+    let inner = block.inner(popup);
+    frame.render_widget(block, popup);
+
+    if inner.height < 4 || inner.width < 12 {
+        return;
+    }
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(3),
+            Constraint::Min(1),
+            Constraint::Length(1),
+        ])
+        .split(inner);
+
+    let input_block = Block::default()
+        .title(Span::styled(" 新歌单名称 ", Style::default().fg(colors.accent)))
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(colors.border_focused));
+    let input_inner = input_block.inner(chunks[0]);
+    frame.render_widget(input_block, chunks[0]);
+    frame.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            modal.name.as_str(),
+            Style::default().fg(colors.text),
+        ))),
+        input_inner,
+    );
+    if input_inner.width > 0 && input_inner.height > 0 {
+        let prefix: String = modal.name.chars().take(modal.cursor).collect();
+        let offset_w = Line::from(prefix).width() as u16;
+        let cx = input_inner.x + offset_w.min(input_inner.width.saturating_sub(1));
+        frame.set_cursor_position((cx, input_inner.y));
+    }
+
+    if let Some(err) = &modal.error {
+        frame.render_widget(
+            Paragraph::new(Line::from(Span::styled(
+                err.as_str(),
+                Style::default().fg(colors.error),
+            ))),
+            chunks[1],
+        );
+    }
+
+    frame.render_widget(
+        Paragraph::new("[回车] 保存  [Esc] 取消")
+            .alignment(Alignment::Center)
+            .style(Style::default().fg(colors.text_muted)),
+        chunks[2],
+    );
+}
+
 fn render_add_to_playlist_modal(
     frame: &mut Frame<'_>,
     area: Rect,
@@ -4798,12 +5033,18 @@ fn render_add_to_playlist_modal(
     app: &App,
     colors: &ThemeColors,
 ) {
-    let list_rows = (app.playlists.len() as u16).clamp(3, 10);
-    let popup = centered_rect(area, 52.min(area.width), (list_rows + 5).min(area.height));
+    let targets = app.picker_playlists();
+    let list_rows = (targets.len() as u16).clamp(3, 10);
+    let popup = centered_rect(area, 54.min(area.width), (list_rows + 5).min(area.height));
     frame.render_widget(Clear, popup);
+    let title = match modal.mode {
+        PlaylistPickerMode::AddSelected => " 将选中歌曲加入本地歌单 ",
+        PlaylistPickerMode::AddPlaying => " 将正在播放加入本地歌单 ",
+        PlaylistPickerMode::MoveFrom(_) => " 移动歌曲到其他本地歌单 ",
+    };
     let block = Block::default()
         .title(Span::styled(
-            " 添加到本地歌单 ",
+            title,
             Style::default()
                 .fg(colors.accent)
                 .add_modifier(Modifier::BOLD),
@@ -4838,8 +5079,7 @@ fn render_add_to_playlist_modal(
         chunks[0],
     );
 
-    let items: Vec<ListItem<'_>> = app
-        .playlists
+    let items: Vec<ListItem<'_>> = targets
         .iter()
         .enumerate()
         .map(|(idx, pl)| {
@@ -4987,11 +5227,11 @@ fn render_help_overlay(frame: &mut Frame<'_>, area: Rect, colors: &ThemeColors) 
         let right = vec![
             help_section_line("列表与歌单", colors),
             help_entry_line("j/k ↑/↓", "上下移动选择", kw, rw, colors),
-            help_entry_line("回车", "播放 / 打开 / 编辑", kw, rw, colors),
-            help_entry_line("a / A", "加入队列 / 全部入队", kw, rw, colors),
-            help_entry_line("f / b", "喜欢 / 加入本地歌单", kw, rw, colors),
-            help_entry_line("P", "打开视频分集", kw, rw, colors),
-            help_entry_line("R / i / C", "漫游 / 转存 / 新建或清空", kw, rw, colors),
+            help_entry_line("回车 / A", "播当前列表 / 从头播整集", kw, rw, colors),
+            help_entry_line("f / F", "喜欢单曲 / 收藏合集", kw, rw, colors),
+            help_entry_line("b / B", "选中加歌单 / 当前播加歌单", kw, rw, colors),
+            help_entry_line("N / E / M", "新建歌单 / 重命名 / 移歌", kw, rw, colors),
+            help_entry_line("P / R / i", "分集 / 漫游 / 转存收藏夹", kw, rw, colors),
             help_entry_line("d / J / K", "移除 / 队列下移与上移", kw, rw, colors),
             Line::from(""),
             help_section_line("歌词与外观", colors),
@@ -5368,7 +5608,8 @@ mod tests {
         }
         assert!(compact.contains("n/p"));
         assert!(compact.contains("1-6"));
-        assert!(compact.contains("打开视频分集"));
+        assert!(compact.contains("新建歌单"));
+        assert!(compact.contains("收藏合集"));
         assert!(content.contains('╭') && content.contains('╯'));
     }
 

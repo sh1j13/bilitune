@@ -2,7 +2,9 @@ use std::sync::Arc;
 
 use bilimusic_core::config::AppConfig;
 use bilimusic_core::error::{BiliError, Result};
-use bilimusic_core::models::{AuthStatus, FavFolder, PageInfo, PlayMode, QrPollStatus, Track};
+use bilimusic_core::models::{
+    AuthStatus, BiliCollection, FavFolder, PageInfo, PlayMode, QrPollStatus, Track,
+};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, mpsc, watch};
@@ -392,6 +394,57 @@ impl Control1 {
             .lock()
             .await
             .delete_playlist(playlist_id)
+            .map_err(map_bili_error)
+    }
+
+    async fn rename_playlist(&self, playlist_id: i64, new_name: &str) -> fdo::Result<String> {
+        let playlist = self
+            .player
+            .lock()
+            .await
+            .rename_playlist(playlist_id, new_name)
+            .map_err(map_bili_error)?;
+        to_json(&playlist)
+    }
+
+    async fn move_track_between_playlists(
+        &self,
+        from_playlist_id: i64,
+        to_playlist_id: i64,
+        track_json: &str,
+    ) -> fdo::Result<bool> {
+        let track: Track = from_json(track_json, "Track")?;
+        self.player
+            .lock()
+            .await
+            .move_track_between_playlists(from_playlist_id, to_playlist_id, &track)
+            .map_err(map_bili_error)
+    }
+
+    async fn list_saved_collections(&self) -> fdo::Result<String> {
+        let cols = self
+            .player
+            .lock()
+            .await
+            .list_saved_collections()
+            .map_err(map_bili_error)?;
+        to_json(&cols)
+    }
+
+    async fn toggle_saved_collection(&self, collection_json: &str) -> fdo::Result<bool> {
+        let col: BiliCollection = from_json(collection_json, "BiliCollection")?;
+        self.player
+            .lock()
+            .await
+            .toggle_saved_collection(&col)
+            .map_err(map_bili_error)
+    }
+
+    async fn remove_saved_collection(&self, collection_id: &str) -> fdo::Result<bool> {
+        self.player
+            .lock()
+            .await
+            .remove_saved_collection(collection_id)
             .map_err(map_bili_error)
     }
 

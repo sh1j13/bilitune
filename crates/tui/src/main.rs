@@ -91,6 +91,12 @@ enum AsyncResult {
         playlist_id: i64,
         res: Result<Vec<Track>, String>,
     },
+    SavedCollectionsLoaded(Result<Vec<BiliCollection>, String>),
+    CollectionSaveToggled {
+        collection_id: String,
+        title: String,
+        res: Result<bool, String>,
+    },
     LikeToggled {
         track_id: TrackId,
         res: Result<bool, String>,
@@ -278,6 +284,9 @@ async fn sync_initial_state(client: &DaemonClient, app: &mut App) {
     if let Ok(liked) = client.get_playlist_tracks(LIKED_PLAYLIST_ID).await {
         app.apply_liked_tracks(Ok(liked));
     }
+    if let Ok(cols) = client.list_saved_collections().await {
+        app.apply_saved_collections(Ok(cols));
+    }
 }
 
 fn spawn_playlist_refresh(
@@ -293,6 +302,8 @@ fn spawn_playlist_refresh(
             playlist_id: LIKED_PLAYLIST_ID,
             res: liked_res,
         });
+        let cols_res = client.list_saved_collections().await;
+        let _ = tx.send(AsyncResult::SavedCollectionsLoaded(cols_res));
         if let Some(pid) = active_playlist_id.filter(|&id| id != LIKED_PLAYLIST_ID) {
             let tracks_res = client.get_playlist_tracks(pid).await;
             let _ = tx.send(AsyncResult::PlaylistTracksLoaded {
@@ -477,6 +488,16 @@ async fn run_tui(multi: bool) -> Result<(), String> {
                     }
                     AsyncResult::PlaylistTracksLoaded { playlist_id, res } => {
                         app.apply_playlist_tracks(playlist_id, res);
+                    }
+                    AsyncResult::SavedCollectionsLoaded(res) => {
+                        app.apply_saved_collections(res);
+                    }
+                    AsyncResult::CollectionSaveToggled {
+                        collection_id,
+                        title,
+                        res,
+                    } => {
+                        app.apply_collection_save_toggled(collection_id, title, res);
                     }
                     AsyncResult::LikeToggled { track_id, res } => {
                         app.apply_like_toggled(track_id, res);
@@ -923,6 +944,99 @@ fn dispatch_action(
                         let lists = client.list_playlists().await;
                         let _ = tx.send(AsyncResult::PlaylistsLoaded(lists));
                     }
+                    Err(err) => {
+                        let _ = tx.send(AsyncResult::Toast {
+                            message: err,
+                            is_error: true,
+                        });
+                    }
+                }
+            });
+        }
+        Action::RenamePlaylist { playlist_id, name } => {
+            tokio::spawn(async move {
+                match client.rename_playlist(playlist_id, &name).await {
+                    Ok(pl) => {
+                        let _ = tx.send(AsyncResult::Toast {
+                            message: format!("歌单已重命名为「{}」", pl.name),
+                            is_error: false,
+                        });
+                        let lists = client.list_playlists().await;
+                        let _ = tx.send(AsyncResult::PlaylistsLoaded(lists));
+                    }
+                    Err(err) => {
+                        let _ = tx.send(AsyncResult::Toast {
+                            message: err,
+                            is_error: true,
+                        });
+                    }
+                }
+            });
+        }
+        Action::MoveTrackToPlaylist {
+            from_playlist_id,
+            to_playlist_id,
+            to_playlist_name,
+            track,
+        } => {
+            tokio::spawn(async move {
+                match client
+                    .move_track_between_playlists(from_playlist_id, to_playlist_id, &track)
+                    .await
+                {
+                    Ok(true) => {
+                        let _ = tx.send(AsyncResult::Toast {
+                            message: format!("已移动到歌单「{to_playlist_name}」"),
+                            is_error: false,
+                        });
+                    }
+                    Ok(false) => {
+                        let _ = tx.send(AsyncResult::Toast {
+                            message: format!(
+                                "目标歌单「{to_playlist_name}」已存在该曲，已从原歌单移除重复项"
+                            ),
+                            is_error: false,
+                        });
+                    }
+                    Err(err) => {
+                        let _ = tx.send(AsyncResult::Toast {
+                            message: err,
+                            is_error: true,
+                        });
+                    }
+                }
+            });
+        }
+        Action::LoadSavedCollections => {
+            tokio::spawn(async move {
+                let res = client.list_saved_collections().await;
+                let _ = tx.send(AsyncResult::SavedCollectionsLoaded(res));
+            });
+        }
+        Action::ToggleSaveCollection(collection) => {
+            let collection_id = collection.id.clone();
+            let title = collection.title.clone();
+            tokio::spawn(async move {
+                let res = client.toggle_saved_collection(&collection).await;
+                let _ = tx.send(AsyncResult::CollectionSaveToggled {
+                    collection_id,
+                    title,
+                    res,
+                });
+            });
+        }
+        Action::RemoveSavedCollection(collection_id) => {
+            tokio::spawn(async move {
+                match client.remove_saved_collection(&collection_id).await {
+                    Ok(true) => {
+                        let _ = tx.send(AsyncResult::Toast {
+                            message: "已取消收藏该合集".into(),
+                            is_error: false,
+                        });
+                        let cols = client.list_saved_collections().await;
+                        let _ = tx.send(AsyncResult::SavedCollectionsLoaded(cols));
+                    }
+                    Ok(false) => {}
                     Err(err) => {
                         let _ = tx.send(AsyncResult::Toast {
                             message: err,

@@ -95,6 +95,16 @@ pub trait Control1 {
     fn list_playlists(&self) -> zbus::Result<String>;
     fn create_playlist(&self, name: &str) -> zbus::Result<String>;
     fn delete_playlist(&self, playlist_id: i64) -> zbus::Result<()>;
+    fn rename_playlist(&self, playlist_id: i64, new_name: &str) -> zbus::Result<String>;
+    fn move_track_between_playlists(
+        &self,
+        from_playlist_id: i64,
+        to_playlist_id: i64,
+        track_json: &str,
+    ) -> zbus::Result<bool>;
+    fn list_saved_collections(&self) -> zbus::Result<String>;
+    fn toggle_saved_collection(&self, collection_json: &str) -> zbus::Result<bool>;
+    fn remove_saved_collection(&self, collection_id: &str) -> zbus::Result<bool>;
     fn get_playlist_tracks(&self, playlist_id: i64) -> zbus::Result<String>;
     fn add_to_playlist(&self, playlist_id: i64, track_json: &str) -> zbus::Result<bool>;
     fn remove_from_playlist(&self, playlist_id: i64, bvid: &str, cid: &str) -> zbus::Result<bool>;
@@ -548,6 +558,61 @@ impl DaemonClient {
             .delete_playlist(playlist_id)
             .await
             .map_err(|err| format!("删除歌单失败：{err}"))
+    }
+
+    pub async fn rename_playlist(
+        &self,
+        playlist_id: i64,
+        new_name: &str,
+    ) -> Result<Playlist, String> {
+        let json = self
+            .proxy
+            .rename_playlist(playlist_id, new_name)
+            .await
+            .map_err(|err| format!("重命名歌单失败：{err}"))?;
+        serde_json::from_str(&json).map_err(|err| format!("重命名结果解析失败：{err}"))
+    }
+
+    pub async fn move_track_between_playlists(
+        &self,
+        from_playlist_id: i64,
+        to_playlist_id: i64,
+        track: &Track,
+    ) -> Result<bool, String> {
+        let json =
+            serde_json::to_string(track).map_err(|err| format!("序列化曲目失败：{err}"))?;
+        self.proxy
+            .move_track_between_playlists(from_playlist_id, to_playlist_id, &json)
+            .await
+            .map_err(|err| format!("移动歌曲失败：{err}"))
+    }
+
+    pub async fn list_saved_collections(&self) -> Result<Vec<BiliCollection>, String> {
+        let json = self
+            .proxy
+            .list_saved_collections()
+            .await
+            .map_err(|err| format!("获取收藏合集失败：{err}"))?;
+        serde_json::from_str(&json).map_err(|err| format!("收藏合集数据解析失败：{err}"))
+    }
+
+    pub async fn toggle_saved_collection(
+        &self,
+        collection: &BiliCollection,
+    ) -> Result<bool, String> {
+        let json =
+            serde_json::to_string(collection).map_err(|err| format!("序列化合集失败：{err}"))?;
+        self.proxy
+            .toggle_saved_collection(&json)
+            .await
+            .map_err(|err| format!("更新收藏合集失败：{err}"))
+    }
+
+    pub async fn remove_saved_collection(&self, collection_id: &str) -> Result<bool, String> {
+        self.proxy
+            .remove_saved_collection(collection_id)
+            .await
+            .map_err(|err| format!("取消收藏合集失败：{err}"))
     }
 
     pub async fn get_playlist_tracks(&self, playlist_id: i64) -> Result<Vec<Track>, String> {

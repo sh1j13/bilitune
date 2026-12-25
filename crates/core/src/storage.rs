@@ -5,12 +5,25 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 use crate::error::{BiliError, Result};
-use crate::models::{PlayMode, Playlist, QueueSnapshot, Track};
+use crate::models::{BiliCollection, PlayMode, Playlist, QueueSnapshot, Track};
 
 pub const LIKED_PLAYLIST_ID: i64 = 1;
 const BUILTIN_LIKED_NAME: &str = "我喜欢的";
 const HISTORY_MAX_ENTRIES: usize = 500;
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
+
+const SCHEMA_V2: &str = "
+CREATE TABLE IF NOT EXISTS saved_collections (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    owner TEXT NOT NULL,
+    collection_json TEXT NOT NULL,
+    saved_at_ms INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_saved_collections_order
+    ON saved_collections (saved_at_ms DESC);
+";
 
 const SCHEMA_V1: &str = "
 CREATE TABLE IF NOT EXISTS playlists (
@@ -157,6 +170,138 @@ impl LibraryStore {
             is_builtin_liked: false,
             track_count: 0,
         })
+    }
+
+    pub fn rename_playlist(&self, playlist_id: i64, new_name: &str) -> Result<Playlist> {
+        if playlist_id == LIKED_PLAYLIST_ID {
+            return Err(BiliError::PermissionDenied(
+                "默认「我喜欢的」歌单不可重命名".into(),
+            ));
+        }
+        let trimmed = new_name.trim();
+        if trimmed.is_empty() {
+            return Err(BiliError::InvalidArgument(
+                "歌单名称不能为空".into(),
+            ));
+        }
+
+        let tx = self.immediate_tx()?;
+        let updated = tx
+            .execute(
+                "UPDATE playlists SET name = ?1 WHERE id = ?2",
+                params![trimmed, playlist_id],
+            )
+            .map_err(sqlite_err)?;
+        if updated == 0 {
+            return Err(BiliError::NotFound(format!(
+                "playlist {playlist_id} not found"
+            )));
+        }
+        let track_count: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM playlist_tracks WHERE playlist_id = ?1",
+                params![playlist_id],
+                |row| row.get(0),
+            )
+            .map_err(sqlite_err)?;
+        tx.commit().map_err(sqlite_err)?;
+
+        Ok(Playlist {
+            id: playlist_id,
+            name: trimmed.to_string(),
+            is_builtin_liked: false,
+            track_count: usize::try_from(track_count).unwrap_or(0),
+        })
+    }
+
+    pub fn move_track_between_playlists(
+        &self,
+        from_playlist_id: i64,
+        to_playlist_id: i64,
+        track: &Track,
+    ) -> Result<bool> {
+        if from_playlist_id == to_playlist_id {
+            return Err(BiliError::InvalidArgument(
+                "目标歌单与当前歌单相同".into(),
+            ));
+        }
+        let tx = self.immediate_tx()?;
+        ensure_playlist_exists(&tx, from_playlist_id)?;
+        ensure_playlist_exists(&tx, to_playlist_id)?;
+        let inserted = insert_playlist_track(&tx, to_playlist_id, track)?;
+        tx.execute(
+            "DELETE FROM playlist_tracks
+             WHERE playlist_id = ?1 AND bvid = ?2 AND (cid = ?3 OR ?3 = '' OR cid = '')",
+            params![from_playlist_id, &track.id.bvid, &track.id.cid],
+        )
+        .map_err(sqlite_err)?;
+        tx.commit().map_err(sqlite_err)?;
+        Ok(inserted)
+    }
+
+    pub fn list_saved_collections(&self) -> Result<Vec<BiliCollection>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT collection_json FROM saved_collections
+                 ORDER BY saved_at_ms DESC",
+            )
+            .map_err(sqlite_err)?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(sqlite_err)?;
+        let mut collections = Vec::new();
+        for row in rows {
+            let raw = row.map_err(sqlite_err)?;
+            let col: BiliCollection = serde_json::from_str(&raw).map_err(|err| {
+                BiliError::Internal(format!("failed to deserialize saved collection: {err}"))
+            })?;
+            collections.push(col);
+        }
+        Ok(collections)
+    }
+
+    pub fn toggle_saved_collection(&self, collection: &BiliCollection) -> Result<bool> {
+        let tx = self.immediate_tx()?;
+        let deleted = tx
+            .execute(
+                "DELETE FROM saved_collections WHERE id = ?1",
+                params![&collection.id],
+            )
+            .map_err(sqlite_err)?;
+        let saved = if deleted > 0 {
+            false
+        } else {
+            let json = serde_json::to_string(collection).map_err(|err| {
+                BiliError::Internal(format!("failed to serialize collection: {err}"))
+            })?;
+            tx.execute(
+                "INSERT INTO saved_collections (id, title, owner, collection_json, saved_at_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    &collection.id,
+                    &collection.title,
+                    &collection.owner.name,
+                    json,
+                    now_ms()
+                ],
+            )
+            .map_err(sqlite_err)?;
+            true
+        };
+        tx.commit().map_err(sqlite_err)?;
+        Ok(saved)
+    }
+
+    pub fn remove_saved_collection(&self, collection_id: &str) -> Result<bool> {
+        let deleted = self
+            .conn
+            .execute(
+                "DELETE FROM saved_collections WHERE id = ?1",
+                params![collection_id],
+            )
+            .map_err(sqlite_err)?;
+        Ok(deleted > 0)
     }
 
     pub fn delete_playlist(&self, playlist_id: i64) -> Result<()> {
@@ -460,7 +605,7 @@ impl LibraryStore {
             )
             .map_err(sqlite_err)?;
 
-        if current_version < SCHEMA_VERSION {
+        if current_version < 1 {
             tx.execute_batch(SCHEMA_V1).map_err(sqlite_err)?;
             tx.execute(
                 "INSERT OR IGNORE INTO playlists (id, name, is_builtin_liked, created_at_ms)
@@ -469,7 +614,16 @@ impl LibraryStore {
             )
             .map_err(sqlite_err)?;
             tx.execute(
-                "INSERT INTO schema_migrations (version, applied_at_ms) VALUES (?1, ?2)",
+                "INSERT OR IGNORE INTO schema_migrations (version, applied_at_ms) VALUES (1, ?1)",
+                params![now_ms()],
+            )
+            .map_err(sqlite_err)?;
+        }
+
+        if current_version < SCHEMA_VERSION {
+            tx.execute_batch(SCHEMA_V2).map_err(sqlite_err)?;
+            tx.execute(
+                "INSERT OR IGNORE INTO schema_migrations (version, applied_at_ms) VALUES (?1, ?2)",
                 params![SCHEMA_VERSION, now_ms()],
             )
             .map_err(sqlite_err)?;
@@ -506,6 +660,48 @@ fn ensure_playlist_exists(tx: &Transaction<'_>, playlist_id: i64) -> Result<()> 
 
 fn insert_playlist_track(tx: &Transaction<'_>, playlist_id: i64, track: &Track) -> Result<bool> {
     let track_json = encode_track(track)?;
+    if track.id.cid.is_empty() {
+        let exists: bool = tx
+            .query_row(
+                "SELECT EXISTS(
+                    SELECT 1 FROM playlist_tracks
+                    WHERE playlist_id = ?1 AND bvid = ?2
+                )",
+                params![playlist_id, &track.id.bvid],
+                |row| row.get(0),
+            )
+            .map_err(sqlite_err)?;
+        if exists {
+            return Ok(false);
+        }
+    } else {
+        let exact_exists: bool = tx
+            .query_row(
+                "SELECT EXISTS(
+                    SELECT 1 FROM playlist_tracks
+                    WHERE playlist_id = ?1 AND bvid = ?2 AND cid = ?3
+                )",
+                params![playlist_id, &track.id.bvid, &track.id.cid],
+                |row| row.get(0),
+            )
+            .map_err(sqlite_err)?;
+        if exact_exists {
+            return Ok(false);
+        }
+        // Upgrade an existing empty-cid entry for the same bvid instead of inserting a duplicate.
+        let upgraded = tx
+            .execute(
+                "UPDATE playlist_tracks
+                 SET cid = ?3, track_json = ?4
+                 WHERE playlist_id = ?1 AND bvid = ?2 AND cid = ''",
+                params![playlist_id, &track.id.bvid, &track.id.cid, &track_json],
+            )
+            .map_err(sqlite_err)?;
+        if upgraded > 0 {
+            return Ok(false);
+        }
+    }
+
     let inserted = tx
         .execute(
             "INSERT OR IGNORE INTO playlist_tracks
@@ -641,13 +837,13 @@ mod tests {
                 row.get(0)
             })
             .unwrap();
-        assert_eq!(migration_count, 1);
+        assert_eq!(migration_count, SCHEMA_VERSION);
         let version: i64 = conn
             .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| {
                 row.get(0)
             })
             .unwrap();
-        assert_eq!(version, 1);
+        assert_eq!(version, SCHEMA_VERSION);
     }
 
     #[test]
@@ -827,5 +1023,67 @@ mod tests {
 
         reopened.set_lyric_offset("BV1lyr", "1", 0).unwrap();
         assert_eq!(reopened.get_lyric_offset("BV1lyr", "1").unwrap(), 0);
+    }
+
+    #[test]
+    fn playlist_rename_move_and_empty_cid_dedup_work() {
+        let store = LibraryStore::open_in_memory().unwrap();
+        let pl_a = store.create_playlist("歌单A").unwrap();
+        let pl_b = store.create_playlist("歌单B").unwrap();
+
+        // Rename custom playlist works; built-in liked playlist cannot be renamed.
+        let renamed = store.rename_playlist(pl_a.id, "工作歌单").unwrap();
+        assert_eq!(renamed.name, "工作歌单");
+        assert!(store.rename_playlist(LIKED_PLAYLIST_ID, "新名字").is_err());
+
+        // Adding search track (empty cid) then resolved track (same bvid, non-empty cid) deduplicates.
+        let t_search = make_track("BV1dup", "", "重复歌曲");
+        let t_resolved = make_track("BV1dup", "998877", "重复歌曲");
+        assert!(store.add_to_playlist(pl_a.id, &t_search).unwrap());
+        assert!(!store.add_to_playlist(pl_a.id, &t_resolved).unwrap());
+        assert!(!store.add_to_playlist(pl_a.id, &t_search).unwrap());
+        let tracks_a = store.playlist_tracks(pl_a.id).unwrap();
+        assert_eq!(tracks_a.len(), 1);
+        assert_eq!(tracks_a[0].id.cid, "998877");
+
+        // Move track from pl_a to pl_b.
+        assert!(
+            store
+                .move_track_between_playlists(pl_a.id, pl_b.id, &t_resolved)
+                .unwrap()
+        );
+        assert!(store.playlist_tracks(pl_a.id).unwrap().is_empty());
+        assert_eq!(store.playlist_tracks(pl_b.id).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn saved_collections_toggle_list_and_remove() {
+        let store = LibraryStore::open_in_memory().unwrap();
+        let col = BiliCollection {
+            id: "season:42".into(),
+            kind: crate::models::CollectionKind::UgcSeason,
+            title: "华语精选合集".into(),
+            owner: crate::models::Artist {
+                id: Some("1".into()),
+                name: "音乐UP".into(),
+            },
+            cover_url: String::new(),
+            tracks: vec![make_track("BV1c1", "11", "曲一")],
+        };
+
+        assert!(store.list_saved_collections().unwrap().is_empty());
+        assert!(store.toggle_saved_collection(&col).unwrap());
+        let listed = store.list_saved_collections().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, "season:42");
+
+        // Toggling again removes it.
+        assert!(!store.toggle_saved_collection(&col).unwrap());
+        assert!(store.list_saved_collections().unwrap().is_empty());
+
+        // Save again and remove explicitly.
+        assert!(store.toggle_saved_collection(&col).unwrap());
+        assert!(store.remove_saved_collection("season:42").unwrap());
+        assert!(store.list_saved_collections().unwrap().is_empty());
     }
 }

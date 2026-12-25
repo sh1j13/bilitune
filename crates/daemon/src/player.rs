@@ -1793,6 +1793,45 @@ impl PlayerService {
         Ok(())
     }
 
+    pub fn rename_playlist(&self, playlist_id: i64, new_name: &str) -> Result<Playlist> {
+        let updated = lock_unpoisoned(&self.store).rename_playlist(playlist_id, new_name)?;
+        self.emit(DaemonEvent::PlaylistChanged);
+        Ok(updated)
+    }
+
+    pub fn move_track_between_playlists(
+        &self,
+        from_playlist_id: i64,
+        to_playlist_id: i64,
+        track: &Track,
+    ) -> Result<bool> {
+        let inserted = lock_unpoisoned(&self.store).move_track_between_playlists(
+            from_playlist_id,
+            to_playlist_id,
+            track,
+        )?;
+        self.emit(DaemonEvent::PlaylistChanged);
+        Ok(inserted)
+    }
+
+    pub fn list_saved_collections(&self) -> Result<Vec<BiliCollection>> {
+        lock_unpoisoned(&self.store).list_saved_collections()
+    }
+
+    pub fn toggle_saved_collection(&self, collection: &BiliCollection) -> Result<bool> {
+        let saved = lock_unpoisoned(&self.store).toggle_saved_collection(collection)?;
+        self.emit(DaemonEvent::PlaylistChanged);
+        Ok(saved)
+    }
+
+    pub fn remove_saved_collection(&self, collection_id: &str) -> Result<bool> {
+        let removed = lock_unpoisoned(&self.store).remove_saved_collection(collection_id)?;
+        if removed {
+            self.emit(DaemonEvent::PlaylistChanged);
+        }
+        Ok(removed)
+    }
+
     pub fn playlist_tracks(&self, playlist_id: i64) -> Result<Vec<Track>> {
         lock_unpoisoned(&self.store).playlist_tracks(playlist_id)
     }
