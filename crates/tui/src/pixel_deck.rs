@@ -5,9 +5,9 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Color;
 
-/// Logical 16-bit handheld/indie-game canvas dimensions (12:7 aspect ratio).
+/// Logical 16-bit handheld/arcade 4:3 canvas dimensions (`192 × 144`).
 pub const LOGICAL_W: usize = 192;
-pub const LOGICAL_H: usize = 112;
+pub const LOGICAL_H: usize = 144;
 /// Integer nearest-neighbor upscale factor for razor-sharp pixel edges in Kitty Graphics Protocol.
 pub const KITTY_PIXEL_SCALE: usize = 4;
 pub const KITTY_OUT_W: u32 = (LOGICAL_W * KITTY_PIXEL_SCALE) as u32;
@@ -277,6 +277,15 @@ impl LogicalCanvas {
     }
 
     #[inline]
+    pub fn pclear(&mut self, x: i32, y: i32, bg: Rgb) {
+        if x >= 0 && (x as usize) < LOGICAL_W && y >= 0 && (y as usize) < LOGICAL_H {
+            let idx = y as usize * LOGICAL_W + x as usize;
+            self.pixels[idx] = bg;
+            self.drawn[idx] = false;
+        }
+    }
+
+    #[inline]
     pub fn pget(&self, x: usize, y: usize) -> Rgb {
         self.pixels[y.min(LOGICAL_H - 1) * LOGICAL_W + x.min(LOGICAL_W - 1)]
     }
@@ -462,8 +471,48 @@ fn dither_pick(x: i32, y: i32, c_a: Rgb, c_b: Rgb, level_0_to_4: u8) -> Rgb {
     }
 }
 
+fn draw_studio_backdrop(cv: &mut LogicalCanvas, p: &PixelPalette, step: u32, playing: bool) {
+    // Subtle retro 16-bit studio horizon + twinkling pixel stars & bottom mini VU LEDs.
+    let star_phase = if playing { (step / 3) % 4 } else { 0 };
+    let stars = [(22, 10), (54, 7), (138, 8), (170, 12), (96, 6)];
+    for (i, &(sx, sy)) in stars.iter().enumerate() {
+        let col = if (i as u32 + star_phase).is_multiple_of(2) {
+            p.accent_hi
+        } else {
+            p.chassis_hi
+        };
+        cv.pset(sx, sy, col);
+        if (i as u32 + star_phase).is_multiple_of(4) {
+            cv.pset(sx - 1, sy, p.chassis_hi);
+            cv.pset(sx + 1, sy, p.chassis_hi);
+            cv.pset(sx, sy - 1, p.chassis_hi);
+            cv.pset(sx, sy + 1, p.chassis_hi);
+        }
+    }
+    // Studio desk shelf line under the hardware deck.
+    cv.fill_rect(12, 124, LOGICAL_W as i32 - 24, 2, p.outline);
+    cv.fill_rect(14, 126, LOGICAL_W as i32 - 28, 8, p.chassis_lo);
+    cv.fill_rect(14, 126, LOGICAL_W as i32 - 28, 1, p.chassis_hi);
+    // Mini 16-bit LED VU strip embedded on the front of the studio shelf.
+    for b in 0..16 {
+        let lx = 32 + b * 8;
+        let lit = playing && ((b as u32 + step) % 5 < 3);
+        let col = if !lit {
+            p.well
+        } else if b % 3 == 0 {
+            p.accent
+        } else if b % 3 == 1 {
+            p.alt
+        } else {
+            p.warm
+        };
+        cv.fill_rect(lx, 129, 5, 3, col);
+    }
+}
+
 fn render_vinyl(cv: &mut LogicalCanvas, p: &PixelPalette, step: u32, playing: bool) {
-    let (bx, by, bw, bh) = (26, 6, 140, 100);
+    draw_studio_backdrop(cv, p, step, playing);
+    let (bx, by, bw, bh) = (26, 20, 140, 100);
     cv.draw_bevel_box(
         (bx, by, bw, bh),
         (p.chassis, p.chassis_hi, p.chassis_lo, p.outline),
@@ -615,7 +664,8 @@ fn render_vinyl(cv: &mut LogicalCanvas, p: &PixelPalette, step: u32, playing: bo
 }
 
 fn render_cassette(cv: &mut LogicalCanvas, p: &PixelPalette, step: u32, playing: bool) {
-    let (bx, by, bw, bh) = (22, 10, 148, 92);
+    draw_studio_backdrop(cv, p, step, playing);
+    let (bx, by, bw, bh) = (22, 24, 148, 92);
     cv.draw_bevel_box(
         (bx, by, bw, bh),
         (p.chassis, p.chassis_hi, p.chassis_lo, p.outline),
@@ -711,7 +761,8 @@ fn render_cassette(cv: &mut LogicalCanvas, p: &PixelPalette, step: u32, playing:
 }
 
 fn render_cd(cv: &mut LogicalCanvas, p: &PixelPalette, step: u32, playing: bool) {
-    let (bx, by, bw, bh) = (38, 5, 116, 102);
+    draw_studio_backdrop(cv, p, step, playing);
+    let (bx, by, bw, bh) = (38, 19, 116, 102);
     cv.draw_bevel_box(
         (bx, by, bw, bh),
         (p.well, p.chassis_hi, p.chassis_lo, p.outline),
@@ -856,14 +907,56 @@ fn render_bili_tv(cv: &mut LogicalCanvas, p: &PixelPalette, step: u32, playing: 
         (0, 0, 0, 0)
     };
 
+    // Cozy 16-bit starry night window + pixel desk backdrop behind the Bili TV!
+    let star_tick = if playing { step / 3 } else { 0 };
+    for (i, &(sx, sy)) in [
+        (24, 14),
+        (48, 22),
+        (76, 10),
+        (124, 12),
+        (152, 20),
+        (172, 13),
+        (30, 44),
+        (164, 46),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let bright = (i as u32 + star_tick).is_multiple_of(3);
+        if bright {
+            draw_pixel_star(cv, sx, sy, p.warm);
+        } else {
+            cv.pset(sx, sy, p.chassis_hi);
+        }
+    }
+    // Cute pixel crescent moon in upper-left sky (transparent cutout so it blends with any theme).
+    draw_filled_ellipse(cv, 28, 22, 7.0, 7.0, p.warm, Some(p.outline));
+    for py in 14..=26 {
+        for px in 25..=37 {
+            let dx = (px - 31) as f32 / 6.0;
+            let dy = (py - 20) as f32 / 6.0;
+            if dx * dx + dy * dy <= 1.0 {
+                cv.pclear(px, py, p.bg);
+            }
+        }
+    }
+
+    // Retro pixel wooden/console desk ledge under the TV.
+    cv.fill_rect(10, 114, LOGICAL_W as i32 - 20, 2, p.outline);
+    cv.fill_rect(12, 116, LOGICAL_W as i32 - 24, 18, p.chassis_lo);
+    cv.fill_rect(12, 116, LOGICAL_W as i32 - 24, 2, p.chassis_hi);
+    for dx_pl in (20..(LOGICAL_W as i32 - 20)).step_by(24) {
+        cv.fill_rect(dx_pl, 120, 14, 2, p.chassis);
+    }
+
     // Soft ground shadow directly beneath the TV (shrinks slightly when bouncing up).
     let shadow_rx = (44 - dy.min(0).abs() * 2) as f32;
-    draw_filled_ellipse(cv, 96, 100, shadow_rx, 5.0, p.well, None);
+    draw_filled_ellipse(cv, 96, 118, shadow_rx, 5.0, p.well, None);
 
     let bw = 96;
     let bh = 62 - squash * 2;
     let bx = (LOGICAL_W as i32 - bw) / 2 + dx;
-    let by = 29 + dy + squash * 2;
+    let by = 46 + dy + squash * 2;
 
     // Two stubby TV feet anchored beneath the shell.
     let foot_y = by + bh - 1;
@@ -979,11 +1072,48 @@ fn render_fall_guy(cv: &mut LogicalCanvas, p: &PixelPalette, step: u32, playing:
     let tile_b: Rgb = p.alt;
     let tile_top: Rgb = p.accent_hi;
 
+    // 0. Festive 16-bit Fall Guys sky arena backdrop (drifting pastel pixel clouds + bunting flags!).
+    let cloud_shift = if playing { (step as i32 * 2) % 192 } else { 0 };
+    for &(base_x, cy_c, r_c) in &[(34, 24, 9.0f32), (146, 30, 11.0), (96, 18, 7.0)] {
+        let cx_c = ((base_x - cloud_shift).rem_euclid(LOGICAL_W as i32 + 32)) - 16;
+        draw_filled_ellipse(cv, cx_c, cy_c, r_c, r_c * 0.65, p.chassis, Some(p.outline));
+        draw_filled_ellipse(
+            cv,
+            cx_c - (r_c * 0.6) as i32,
+            cy_c + 2,
+            r_c * 0.7,
+            r_c * 0.5,
+            p.chassis_hi,
+            None,
+        );
+        draw_filled_ellipse(
+            cv,
+            cx_c + (r_c * 0.6) as i32,
+            cy_c + 2,
+            r_c * 0.65,
+            r_c * 0.5,
+            p.chassis,
+            None,
+        );
+    }
+    // Colorful pixel pennant banner across the top of the arena.
+    cv.draw_line(12, 8, LOGICAL_W as i32 - 12, 8, p.chassis_hi, 1);
+    for (idx, fx) in (18..(LOGICAL_W as i32 - 18)).step_by(14).enumerate() {
+        let flag_col = match idx % 3 {
+            0 => tile_a,
+            1 => crown_main,
+            _ => bean_main,
+        };
+        cv.fill_rect(fx, 9, 8, 2, flag_col);
+        cv.fill_rect(fx + 1, 11, 6, 2, flag_col);
+        cv.fill_rect(fx + 3, 13, 2, 2, flag_col);
+    }
+
     // 1. Mini Fall Guys game track floor at the bottom (scrolls left when playing!).
-    let floor_y = 92;
-    let floor_h = 12;
-    let floor_x = 18;
-    let floor_w = LOGICAL_W as i32 - 36;
+    let floor_y = 114;
+    let floor_h = 16;
+    let floor_x = 14;
+    let floor_w = LOGICAL_W as i32 - 28;
     cv.fill_rect(floor_x - 1, floor_y - 1, floor_w + 2, floor_h + 2, p.outline);
     let scroll = if playing { (step as i32 * 4) % 24 } else { 0 };
     for px in floor_x..(floor_x + floor_w) {
@@ -992,7 +1122,7 @@ fn render_fall_guy(cv: &mut LogicalCanvas, p: &PixelPalette, step: u32, playing:
         for py in floor_y..(floor_y + floor_h) {
             let col = if py <= floor_y + 1 {
                 tile_top
-            } else if py >= floor_y + floor_h - 2 {
+            } else if py >= floor_y + floor_h - 3 {
                 p.chassis_lo
             } else {
                 dither_pick(px, py, base_col, p.chassis, 1)
@@ -1028,7 +1158,7 @@ fn render_fall_guy(cv: &mut LogicalCanvas, p: &PixelPalette, step: u32, playing:
     };
 
     let cx = LOGICAL_W as i32 / 2 + lean_x;
-    let body_cy = 58 + hop_y;
+    let body_cy = 80 + hop_y;
 
     // Ground shadow on the track (shrinks as the bean jumps higher).
     let shadow_rx = (22 - hop_y.abs()).max(12) as f32;
@@ -1174,27 +1304,64 @@ fn render_pac_man(cv: &mut LogicalCanvas, p: &PixelPalette, step: u32, playing: 
     let eye_white: Rgb = [248, 250, 255];
     let pupil_blue: Rgb = [32, 84, 220];
 
-    let (mx, my, mw, mh) = (14, 20, LOGICAL_W as i32 - 28, 72);
-    // Dark arcade corridor well inside the maze borders.
-    cv.fill_rect(mx + 2, my + 2, mw - 4, mh - 4, p.well);
+    let (mx, my, mw, mh) = (12, 16, LOGICAL_W as i32 - 24, 114);
+    // Full arcade cabinet dark maze screen.
+    cv.fill_rect(mx, my, mw, mh, p.well);
 
-    // Classic double-line neon-blue arcade maze walls (top and bottom corridors).
-    for (wy, is_top) in [(my, true), (my + mh - 8, false)] {
-        cv.fill_rect(mx, wy, mw, 8, p.outline);
-        cv.fill_rect(mx + 2, wy + 1, mw - 4, 6, wall_main);
-        cv.fill_rect(mx + 3, wy + 2, mw - 6, 4, wall_lo);
-        cv.fill_rect(mx + 2, wy + if is_top { 1 } else { 6 }, mw - 4, 1, wall_hi);
-        // Cute corner turn notches
-        cv.fill_rect(mx + 14, wy + 2, 2, 4, wall_main);
-        cv.fill_rect(mx + mw - 16, wy + 2, 2, 4, wall_main);
+    // Helper closure-style blocks for classic neon-blue arcade maze walls.
+    let draw_maze_wall = |cv: &mut LogicalCanvas, x: i32, y: i32, w: i32, h: i32| {
+        cv.fill_rect(x, y, w, h, p.outline);
+        cv.fill_rect(x + 1, y + 1, w - 2, h - 2, wall_main);
+        if w > 6 && h > 6 {
+            cv.fill_rect(x + 3, y + 3, w - 6, h - 6, wall_lo);
+        }
+        cv.fill_rect(x + 2, y + 1, w - 4, 1, wall_hi);
+    };
+
+    // Outer top & bottom neon-blue arcade borders + upper/lower maze chambers!
+    draw_maze_wall(cv, mx, my, mw, 6);
+    draw_maze_wall(cv, mx, my + mh - 6, mw, 6);
+    // Upper maze blocks (with side alleys & dots)
+    draw_maze_wall(cv, mx + 12, my + 12, 34, 16);
+    draw_maze_wall(cv, mx + 60, my + 12, 48, 16);
+    draw_maze_wall(cv, mx + 122, my + 12, 34, 16);
+    // Upper lane decorative dots
+    for dx_d in [mx + 53, mx + 115] {
+        cv.fill_rect(dx_d, my + 18, 3, 3, pellet_col);
     }
 
-    // Subtle arcade HUD score text above top maze wall.
-    cv.draw_pixel_text(mx + 4, my - 9, "1UP", p.accent_hi);
-    cv.draw_pixel_text(mx + 24, my - 9, "20260", p.warm);
-    cv.draw_pixel_text(mx + mw - 36, my - 9, "PAC-MAN", wall_hi);
+    // Main central chase corridor double walls (y = my+34 and y = my+82)
+    draw_maze_wall(cv, mx, my + 34, mw, 6);
+    draw_maze_wall(cv, mx, my + 82, mw, 6);
 
-    let cy = my + mh / 2;
+    // Lower maze blocks + bonus pixel cherry!
+    draw_maze_wall(cv, mx + 12, my + 94, 42, 12);
+    draw_maze_wall(cv, mx + 114, my + 94, 42, 12);
+    // Cute 16-bit arcade cherry bonus in the center bottom alcove!
+    let ch_x = mx + mw / 2;
+    let ch_y = my + 101;
+    cv.draw_line(ch_x - 3, ch_y - 2, ch_x + 1, ch_y - 7, p.led_on, 1);
+    cv.draw_line(ch_x + 4, ch_y - 1, ch_x + 1, ch_y - 7, p.led_on, 1);
+    draw_filled_ellipse(cv, ch_x - 3, ch_y, 3.0, 3.0, ghost_main, Some(p.outline));
+    draw_filled_ellipse(cv, ch_x + 4, ch_y + 1, 3.0, 3.0, ghost_main, Some(p.outline));
+    cv.pset(ch_x - 4, ch_y - 1, screen_sparkle());
+    cv.pset(ch_x + 3, ch_y, screen_sparkle());
+
+    // Arcade HUD score text above top maze wall + lives at bottom.
+    cv.draw_pixel_text(mx + 4, my - 9, "1UP", p.accent_hi);
+    cv.draw_pixel_text(mx + 22, my - 9, "20260", p.warm);
+    cv.draw_pixel_text(mx + mw - 36, my - 9, "PAC-MAN", wall_hi);
+    // Extra Pac-Man life icons at bottom-left below maze.
+    for lx in [mx + 8, mx + 20] {
+        draw_filled_ellipse(cv, lx, my + mh + 6, 4.0, 4.0, pac_main, Some(p.outline));
+        for py in (my + mh + 5)..(my + mh + 8) {
+            for px in (lx + 1)..(lx + 6) {
+                cv.pclear(px, py, p.bg);
+            }
+        }
+    }
+
+    let cy = my + 61;
     let pac_x = 98;
     let ghost_x = 46;
 
