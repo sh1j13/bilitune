@@ -19,19 +19,19 @@ cargo build --release --workspace
 
 echo "==> Installing binaries to ${BIN_DIR}..."
 install -d "$BIN_DIR"
-install -m 0755 target/release/bilimusic "${BIN_DIR}/bilimusic"
-install -m 0755 target/release/bilimusicd "${BIN_DIR}/bilimusicd"
+install -m 0755 target/release/bilitune "${BIN_DIR}/bilitune"
+install -m 0755 target/release/bilituned "${BIN_DIR}/bilituned"
 
 echo "==> Installing desktop entry and icon..."
 install -d "$APP_DIR" "$ICON_DIR"
-sed "s|^Exec=ptyxis --new-window -- bilimusic$|Exec=ptyxis --new-window -- ${BIN_DIR}/bilimusic|" \
-    packaging/desktop/bilimusic.desktop > "${APP_DIR}/bilimusic.desktop"
-chmod 0644 "${APP_DIR}/bilimusic.desktop"
-install -m 0644 packaging/icons/bilimusic.svg "${ICON_DIR}/bilimusic.svg"
+sed "s|^Exec=ptyxis --new-window -- bilitune$|Exec=ptyxis --new-window -- ${BIN_DIR}/bilitune|" \
+    packaging/desktop/bilitune.desktop > "${APP_DIR}/bilitune.desktop"
+chmod 0644 "${APP_DIR}/bilitune.desktop"
+install -m 0644 packaging/icons/bilitune.svg "${ICON_DIR}/bilitune.svg"
 
 echo "==> Installing systemd user unit..."
 install -d "$SYSTEMD_USER_DIR"
-install -m 0644 packaging/systemd/bilimusic.service "${SYSTEMD_USER_DIR}/bilimusic.service"
+install -m 0644 packaging/systemd/bilituned.service "${SYSTEMD_USER_DIR}/bilituned.service"
 
 if command -v update-desktop-database >/dev/null 2>&1; then
     echo "==> Updating desktop database..."
@@ -52,5 +52,5 @@ if command -v systemctl >/dev/null 2>&1; then
 fi
 
 echo "==> Installation complete."
-echo "Start/enable daemon: systemctl --user enable --now bilimusic.service"
-echo "Launch player:       bilimusic"
+echo "Start/enable daemon: systemctl --user enable --now bilituned.service"
+echo "Launch player:       bilitune"

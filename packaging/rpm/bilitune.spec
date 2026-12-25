@@ -84,5 +84,10 @@ chmod 0644 %{buildroot}%{_userunitdir}/bilituned.service
 %{_userunitdir}/bilituned.service
 
 %changelog
+* Sat Dec 26 2026 sh1j13 <109404214+sh1j13@users.noreply.github.com> - 1.0.0-1
+- Formal v1.0.0 release as BiliTune (bilitune / bilituned)
+- 6 16-bit pixel decks, font-independent built-in icons, Plan B dynamic top bar
+- Floating queue popup, error auto-skip, Personal Center with listening rankings & annual tags
+
 * Fri Dec 25 2026 sh1j13 <109404214+sh1j13@users.noreply.github.com> - 0.1.0-1
 - Initial v0.1.0 release of BiliTune daemon and TUI

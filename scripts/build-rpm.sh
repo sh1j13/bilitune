@@ -14,7 +14,7 @@ Usage: scripts/build-rpm.sh [--tarballs-only] [--out-dir <dir>]
 Options:
   --tarballs-only   Generate source and vendor tarballs only; skip rpmbuild.
   --out-dir <dir>   Output directory for generated tarballs.
-                    Defaults to ~/rpmbuild/SOURCES (or /tmp/bilimusic-rpm-tarballs
+                    Defaults to ~/rpmbuild/SOURCES (or /tmp/bilitune-rpm-tarballs
                     when --tarballs-only is specified).
   -h, --help        Show this help message.
 EOF
@@ -48,7 +48,7 @@ done
 
 if [[ -z "$OUT_DIR" ]]; then
     if [[ "$TARBALLS_ONLY" -eq 1 ]]; then
-        OUT_DIR="/tmp/bilimusic-rpm-tarballs"
+        OUT_DIR="/tmp/bilitune-rpm-tarballs"
     else
         OUT_DIR="${HOME}/rpmbuild/SOURCES"
     fi
@@ -78,12 +78,12 @@ trap cleanup EXIT
 
 mkdir -p "$OUT_DIR"
 
-SRC_TARBALL="${OUT_DIR}/bilimusic-${VERSION}.tar.gz"
-VENDOR_TARBALL="${OUT_DIR}/bilimusic-${VERSION}-vendor.tar.gz"
+SRC_TARBALL="${OUT_DIR}/bilitune-${VERSION}.tar.gz"
+VENDOR_TARBALL="${OUT_DIR}/bilitune-${VERSION}-vendor.tar.gz"
 
 echo "==> Creating source tarball: ${SRC_TARBALL}"
 if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    git archive --format=tar.gz --prefix="bilimusic-${VERSION}/" -o "$SRC_TARBALL" HEAD
+    git archive --format=tar.gz --prefix="bilitune-${VERSION}/" -o "$SRC_TARBALL" HEAD
 else
     tar -C "$REPO_ROOT" \
         --exclude='./.git' \
@@ -91,7 +91,7 @@ else
         --exclude='./dist' \
         --exclude='./.cargo-home' \
         --exclude='./vendor' \
-        --transform="s,^\.,bilimusic-${VERSION}," \
+        --transform="s,^\.,bilitune-${VERSION}," \
         -czf "$SRC_TARBALL" .
 fi
 
@@ -128,7 +128,7 @@ if [[ "$(realpath -m "$OUT_DIR")" != "$(realpath -m "$RPM_SOURCES_DIR")" ]]; the
     cp -f "$VENDOR_TARBALL" "${RPM_SOURCES_DIR}/"
 fi
 
-cp -f "$REPO_ROOT/packaging/rpm/bilimusic.spec" "${RPM_SPECS_DIR}/bilimusic.spec"
+cp -f "$REPO_ROOT/packaging/rpm/bilitune.spec" "${RPM_SPECS_DIR}/bilitune.spec"
 
-echo "==> Running rpmbuild -ba ${RPM_SPECS_DIR}/bilimusic.spec"
-rpmbuild -ba "${RPM_SPECS_DIR}/bilimusic.spec"
+echo "==> Running rpmbuild -ba ${RPM_SPECS_DIR}/bilitune.spec"
+rpmbuild -ba "${RPM_SPECS_DIR}/bilitune.spec"
