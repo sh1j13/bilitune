@@ -11,9 +11,9 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, List, ListItem, Paragraph, Wrap};
 
 use crate::app::{
-    AddToPlaylistModalState, App, DiscoverTab, LibraryTab, NewPlaylistModalState,
-    PlaylistPickerMode, RenamePlaylistModalState, SearchTab, SettingsField, SmsModalState, SmsStep,
-    View, format_offset_ms,
+    AddToPlaylistModalState, App, DiscoverTab, LibraryTab, LocalSearchSource,
+    NewPlaylistModalState, PlaylistPickerMode, RenamePlaylistModalState, SearchTab, SettingsField,
+    SmsModalState, SmsStep, View, format_offset_ms,
 };
 use crate::cover_art::{render_cover_halfblock, render_cover_placeholder};
 use crate::kitty_gfx::fit_centered_rect;
@@ -3555,7 +3555,6 @@ fn render_search_view(
         let stride = regions.list_item_height.max(1) as usize;
         let vis_items = (regions.main_list.height as usize / stride).max(1);
         let w = regions.main_list.width as usize;
-        let active_pl_name = app.playlist_active.as_ref().map(|p| p.name.as_str());
         let div_fg = if colors.native_ansi {
             colors.border
         } else {
@@ -3588,13 +3587,27 @@ fn render_search_view(
                 } else {
                     Span::styled("  ", bg_style)
                 };
-                let (src_icon, src_label, src_color) = match *src {
-                    "我喜欢的" => ("♥ ", "我喜欢的", colors.error),
-                    "本地歌单" => ("▤ ", active_pl_name.unwrap_or("本地歌单"), colors.warning),
-                    "最近播放" => ("◷ ", "最近播放", colors.accent_alt),
-                    _ => ("▶ ", *src, colors.success),
+                let (src_icon, badge_inner, src_color) = match src {
+                    LocalSearchSource::Liked => ("♥ ", "我喜欢的".to_string(), colors.error),
+                    LocalSearchSource::Playlist(name) => (
+                        "▤ ",
+                        format!("歌单 · {}", truncate_to_width(name, 14)),
+                        colors.warning,
+                    ),
+                    LocalSearchSource::SavedCollection(title) => (
+                        "▤ ",
+                        format!("收藏合集 · {}", truncate_to_width(title, 14)),
+                        colors.accent,
+                    ),
+                    LocalSearchSource::FavFolder(title) => (
+                        "★ ",
+                        format!("收藏夹 · {}", truncate_to_width(title, 14)),
+                        colors.accent_alt,
+                    ),
+                    LocalSearchSource::History => ("◷ ", "最近播放".to_string(), colors.text_secondary),
+                    LocalSearchSource::Queue => ("▶ ", "播放队列".to_string(), colors.success),
                 };
-                let badge_text = format!("[{src_label}] ");
+                let badge_text = format!("[{badge_inner}] ");
                 let badge_style = bg_style.fg(src_color).add_modifier(Modifier::BOLD);
                 let idx_str = if is_playing {
                     "♪  ".to_string()

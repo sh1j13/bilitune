@@ -91,6 +91,7 @@ enum AsyncResult {
         playlist_id: i64,
         res: Result<Vec<Track>, String>,
     },
+    AllPlaylistTracksLoaded(Vec<(i64, String, Vec<Track>)>),
     SavedCollectionsLoaded(Result<Vec<BiliCollection>, String>),
     CollectionSaveToggled {
         collection_id: String,
@@ -279,13 +280,23 @@ async fn sync_initial_state(client: &DaemonClient, app: &mut App) {
         app.lyrics = lyrics;
     }
     if let Ok(playlists) = client.list_playlists().await {
+        let mut custom_entries = Vec::new();
+        for pl in playlists.iter().filter(|p| !p.is_builtin_liked) {
+            if let Ok(tracks) = client.get_playlist_tracks(pl.id).await {
+                custom_entries.push((pl.id, pl.name.clone(), tracks));
+            }
+        }
         app.apply_playlists(Ok(playlists));
+        app.apply_all_playlist_tracks(custom_entries);
     }
     if let Ok(liked) = client.get_playlist_tracks(LIKED_PLAYLIST_ID).await {
         app.apply_liked_tracks(Ok(liked));
     }
     if let Ok(cols) = client.list_saved_collections().await {
         app.apply_saved_collections(Ok(cols));
+    }
+    if let Ok(history) = client.get_history(200).await {
+        app.apply_history(Ok(history));
     }
 }
 
@@ -296,6 +307,15 @@ fn spawn_playlist_refresh(
 ) {
     tokio::spawn(async move {
         let lists_res = client.list_playlists().await;
+        if let Ok(lists) = &lists_res {
+            let mut custom_entries = Vec::new();
+            for pl in lists.iter().filter(|p| !p.is_builtin_liked) {
+                if let Ok(tracks) = client.get_playlist_tracks(pl.id).await {
+                    custom_entries.push((pl.id, pl.name.clone(), tracks));
+                }
+            }
+            let _ = tx.send(AsyncResult::AllPlaylistTracksLoaded(custom_entries));
+        }
         let _ = tx.send(AsyncResult::PlaylistsLoaded(lists_res));
         let liked_res = client.get_playlist_tracks(LIKED_PLAYLIST_ID).await;
         let _ = tx.send(AsyncResult::PlaylistTracksLoaded {
@@ -488,6 +508,9 @@ async fn run_tui(multi: bool) -> Result<(), String> {
                     }
                     AsyncResult::PlaylistTracksLoaded { playlist_id, res } => {
                         app.apply_playlist_tracks(playlist_id, res);
+                    }
+                    AsyncResult::AllPlaylistTracksLoaded(entries) => {
+                        app.apply_all_playlist_tracks(entries);
                     }
                     AsyncResult::SavedCollectionsLoaded(res) => {
                         app.apply_saved_collections(res);
@@ -1011,6 +1034,30 @@ fn dispatch_action(
             tokio::spawn(async move {
                 let res = client.list_saved_collections().await;
                 let _ = tx.send(AsyncResult::SavedCollectionsLoaded(res));
+            });
+        }
+        Action::LoadLocalSearchIndex => {
+            tokio::spawn(async move {
+                let lists_res = client.list_playlists().await;
+                if let Ok(lists) = &lists_res {
+                    let mut custom_entries = Vec::new();
+                    for pl in lists.iter().filter(|p| !p.is_builtin_liked) {
+                        if let Ok(tracks) = client.get_playlist_tracks(pl.id).await {
+                            custom_entries.push((pl.id, pl.name.clone(), tracks));
+                        }
+                    }
+                    let _ = tx.send(AsyncResult::AllPlaylistTracksLoaded(custom_entries));
+                }
+                let _ = tx.send(AsyncResult::PlaylistsLoaded(lists_res));
+                let liked_res = client.get_playlist_tracks(LIKED_PLAYLIST_ID).await;
+                let _ = tx.send(AsyncResult::PlaylistTracksLoaded {
+                    playlist_id: LIKED_PLAYLIST_ID,
+                    res: liked_res,
+                });
+                let cols_res = client.list_saved_collections().await;
+                let _ = tx.send(AsyncResult::SavedCollectionsLoaded(cols_res));
+                let hist_res = client.get_history(200).await;
+                let _ = tx.send(AsyncResult::HistoryLoaded(hist_res));
             });
         }
         Action::ToggleSaveCollection(collection) => {

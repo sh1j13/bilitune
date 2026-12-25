@@ -172,6 +172,16 @@ impl SearchTab {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LocalSearchSource {
+    Liked,
+    Playlist(String),
+    SavedCollection(String),
+    FavFolder(String),
+    History,
+    Queue,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LibraryTab {
     #[default]
@@ -387,6 +397,7 @@ pub enum Action {
         cid: String,
     },
     LoadSavedCollections,
+    LoadLocalSearchIndex,
     ToggleSaveCollection(BiliCollection),
     RemoveSavedCollection(String),
     ToggleLike(Track),
@@ -506,6 +517,8 @@ pub struct App {
     pub playlist_selected: usize,
     pub playlist_active: Option<Playlist>,
     pub playlist_tracks: Vec<Track>,
+    pub all_playlist_tracks: Vec<(i64, String, Vec<Track>)>,
+    pub all_fav_folder_tracks: Vec<(i64, String, Vec<Track>)>,
     pub playlist_track_selected: usize,
     pub playlists_loading: bool,
 
@@ -619,6 +632,8 @@ impl App {
             playlist_selected: 0,
             playlist_active: None,
             playlist_tracks: Vec::new(),
+            all_playlist_tracks: Vec::new(),
+            all_fav_folder_tracks: Vec::new(),
             playlist_track_selected: 0,
             playlists_loading: false,
             history_tracks: Vec::new(),
@@ -661,33 +676,76 @@ impl App {
 
     /// Filter local library collections (`我喜欢的`, active local playlist, `最近播放`, `播放队列`)
     /// by the current search query (case-insensitive substring match on title, artist, or part).
-    pub fn local_search_matches(&self) -> Vec<(Track, &'static str)> {
+    pub fn local_search_matches(&self) -> Vec<(Track, LocalSearchSource)> {
         let q = self.search_query.trim().to_lowercase();
-        let mut seen = HashSet::new();
         let mut out = Vec::new();
 
-        let sources: [(&[Track], &'static str); 4] = [
-            (&self.liked_tracks, "我喜欢的"),
-            (&self.playlist_tracks, "本地歌单"),
-            (&self.history_tracks, "最近播放"),
-            (&self.queue, "播放队列"),
-        ];
-        for (tracks, label) in sources {
+        let matches_query = |t: &Track, source_name: &str| -> bool {
+            q.is_empty()
+                || t.title.to_lowercase().contains(&q)
+                || t.artist.name.to_lowercase().contains(&q)
+                || t.part_title
+                    .as_deref()
+                    .is_some_and(|p| p.to_lowercase().contains(&q))
+                || source_name.to_lowercase().contains(&q)
+        };
+
+        let mut push_bucket = |tracks: &[Track], source_name: &str, source: LocalSearchSource| {
+            let mut seen_in_source = HashSet::new();
             for t in tracks {
-                if !seen.insert(t.id.clone()) {
+                if !seen_in_source.insert(t.id.clone()) {
                     continue;
                 }
-                if q.is_empty()
-                    || t.title.to_lowercase().contains(&q)
-                    || t.artist.name.to_lowercase().contains(&q)
-                    || t.part_title
-                        .as_deref()
-                        .is_some_and(|p| p.to_lowercase().contains(&q))
-                {
-                    out.push((t.clone(), label));
+                if matches_query(t, source_name) {
+                    out.push((t.clone(), source.clone()));
                 }
             }
+        };
+
+        // 1. 我喜欢的
+        push_bucket(&self.liked_tracks, "我喜欢的", LocalSearchSource::Liked);
+
+        // 2. 全部本地自建歌单（含花花、杰伦等所有歌单，按各自歌单名分别展示）
+        if !self.all_playlist_tracks.is_empty() {
+            for (_pid, name, tracks) in &self.all_playlist_tracks {
+                push_bucket(tracks, name, LocalSearchSource::Playlist(name.clone()));
+            }
+        } else if let Some(pl) = &self.playlist_active {
+            push_bucket(
+                &self.playlist_tracks,
+                &pl.name,
+                LocalSearchSource::Playlist(pl.name.clone()),
+            );
         }
+
+        // 3. 收藏合集
+        for col in &self.saved_collections {
+            push_bucket(
+                &col.tracks,
+                &col.title,
+                LocalSearchSource::SavedCollection(col.title.clone()),
+            );
+        }
+
+        // 4. B站收藏夹（已浏览过的收藏夹 + 当前打开的收藏夹）
+        if !self.all_fav_folder_tracks.is_empty() {
+            for (_fid, title, tracks) in &self.all_fav_folder_tracks {
+                push_bucket(tracks, title, LocalSearchSource::FavFolder(title.clone()));
+            }
+        } else if let Some(folder) = &self.fav_active_folder {
+            push_bucket(
+                &self.fav_items,
+                &folder.title,
+                LocalSearchSource::FavFolder(folder.title.clone()),
+            );
+        }
+
+        // 5. 最近播放
+        push_bucket(&self.history_tracks, "最近播放", LocalSearchSource::History);
+
+        // 6. 播放队列
+        push_bucket(&self.queue, "播放队列", LocalSearchSource::Queue);
+
         out
     }
 
@@ -703,7 +761,7 @@ impl App {
         self.search_local_selected = 0;
         if tab == SearchTab::Local {
             self.search_loading = false;
-            return Action::None;
+            return Action::LoadLocalSearchIndex;
         }
         if !self.search_query.trim().is_empty() {
             self.begin_search(1)
@@ -992,6 +1050,28 @@ impl App {
                 self.fav_has_more = data.has_more;
                 self.fav_items = data.items;
                 self.fav_item_selected = 0;
+                if let Some(folder) = &self.fav_active_folder {
+                    let title = folder.title.clone();
+                    if let Some(entry) = self
+                        .all_fav_folder_tracks
+                        .iter_mut()
+                        .find(|(fid, _, _)| *fid == folder_id)
+                    {
+                        entry.1 = title;
+                        if page <= 1 {
+                            entry.2 = self.fav_items.clone();
+                        } else {
+                            for t in &self.fav_items {
+                                if !entry.2.iter().any(|x| x.id == t.id) {
+                                    entry.2.push(t.clone());
+                                }
+                            }
+                        }
+                    } else {
+                        self.all_fav_folder_tracks
+                            .push((folder_id, title, self.fav_items.clone()));
+                    }
+                }
             }
             Err(err) => self.set_toast(err, true),
         }
@@ -1091,9 +1171,40 @@ impl App {
         }
     }
 
+    pub fn apply_all_playlist_tracks(&mut self, entries: Vec<(i64, String, Vec<Track>)>) {
+        self.all_playlist_tracks = entries;
+        let len = self.local_search_matches().len();
+        clamp_selection(&mut self.search_local_selected, len);
+    }
+
     pub fn apply_playlist_tracks(&mut self, playlist_id: i64, res: Result<Vec<Track>, String>) {
         if playlist_id == LIKED_PLAYLIST_ID {
             self.apply_liked_tracks(res.clone());
+        } else if let Ok(tracks) = &res {
+            let pl_name = self
+                .playlists
+                .iter()
+                .find(|p| p.id == playlist_id)
+                .map(|p| p.name.clone())
+                .or_else(|| {
+                    self.playlist_active
+                        .as_ref()
+                        .filter(|p| p.id == playlist_id)
+                        .map(|p| p.name.clone())
+                });
+            if let Some(name) = pl_name {
+                if let Some(entry) = self
+                    .all_playlist_tracks
+                    .iter_mut()
+                    .find(|(pid, _, _)| *pid == playlist_id)
+                {
+                    entry.1 = name;
+                    entry.2 = tracks.clone();
+                } else {
+                    self.all_playlist_tracks
+                        .push((playlist_id, name, tracks.clone()));
+                }
+            }
         }
         if self.playlist_active.as_ref().map(|p| p.id) == Some(playlist_id) {
             self.playlists_loading = false;
@@ -2438,7 +2549,7 @@ impl App {
         if self.search_tab == SearchTab::Local {
             self.search_loading = false;
             self.search_local_selected = 0;
-            return Action::None;
+            return Action::LoadLocalSearchIndex;
         }
         self.search_request_id = self.search_request_id.wrapping_add(1);
         self.search_loading = true;
@@ -4974,6 +5085,43 @@ mod tests {
         assert_eq!(
             app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
             Action::PlayTrack(t2)
+        );
+    }
+
+    #[test]
+    fn local_search_includes_all_playlists_collections_and_fav_folders_with_sources() {
+        let mut app = App::new(AppConfig::default());
+        let song = sample_track("BV1love", "1", "好想爱这个世界啊");
+        app.liked_tracks = vec![song.clone()];
+        app.all_playlist_tracks = vec![
+            (2, "花花".into(), vec![song.clone()]),
+            (3, "杰伦".into(), vec![song.clone()]),
+        ];
+        app.saved_collections = vec![BiliCollection {
+            id: "season:1".into(),
+            title: "华晨宇无损合集".into(),
+            kind: bilimusic_core::models::CollectionKind::UgcSeason,
+            owner: Artist {
+                id: Some("1".into()),
+                name: "音乐UP".into(),
+            },
+            cover_url: String::new(),
+            tracks: vec![song.clone()],
+        }];
+        app.all_fav_folder_tracks = vec![(99, "默认收藏夹".into(), vec![song.clone()])];
+
+        app.search_query = "好想爱这个世界".into();
+        let matches = app.local_search_matches();
+        let sources: Vec<LocalSearchSource> = matches.into_iter().map(|(_, s)| s).collect();
+        assert_eq!(
+            sources,
+            vec![
+                LocalSearchSource::Liked,
+                LocalSearchSource::Playlist("花花".into()),
+                LocalSearchSource::Playlist("杰伦".into()),
+                LocalSearchSource::SavedCollection("华晨宇无损合集".into()),
+                LocalSearchSource::FavFolder("默认收藏夹".into()),
+            ]
         );
     }
 }
