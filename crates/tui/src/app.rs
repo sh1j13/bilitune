@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use bilimusic_core::cache::cover_cache_path;
 use bilimusic_core::config::{AppConfig, XdgPaths};
+use bilimusic_core::lyrics::active_lyric_index;
 use bilimusic_core::models::{
     AudioQuality, AuthStatus, BiliCollection, DeckStyle, FavFolder, LyricsDocument, PageInfo,
     PlayMode, PlaybackState, PlaybackStatus, Playlist, QrLoginInfo, QrPollStatus, Track, TrackId,
@@ -447,6 +448,7 @@ pub struct App {
     deck_subtick: u8,
     pub kitty_graphics: bool,
     pub lyrics: Option<LyricsDocument>,
+    pub lyrics_cursor: Option<usize>,
 
     // Discover state
     pub discover_tab: DiscoverTab,
@@ -572,6 +574,7 @@ impl App {
             deck_subtick: 0,
             kitty_graphics: false,
             lyrics: None,
+            lyrics_cursor: None,
             discover_tab: DiscoverTab::UpNext,
             toplist_tracks: Vec::new(),
             toplist_selected: 0,
@@ -840,6 +843,7 @@ impl App {
             ClientEvent::PlaylistChanged => {}
             ClientEvent::LyricsChanged(doc) => {
                 self.lyrics = doc;
+                self.lyrics_cursor = None;
             }
             ClientEvent::VisualizerFrame(frame) => {
                 self.visualizer.push_frame(frame);
@@ -1280,6 +1284,7 @@ impl App {
             self.view = target;
             self.editing_terminal_cmd = false;
             self.search_focused = false;
+            self.lyrics_cursor = None;
             if target == View::Library {
                 if self.library_tab == LibraryTab::Playlists {
                     self.playlist_active = None;
@@ -1572,12 +1577,16 @@ impl App {
                         self.view = self.pages_return_view;
                     }
                     View::Lyrics => {
-                        let back = if self.prev_view == View::Lyrics {
-                            View::Discover
+                        if self.lyrics_cursor.is_some() {
+                            self.lyrics_cursor = None;
                         } else {
-                            self.prev_view
-                        };
-                        return self.switch_view(back);
+                            let back = if self.prev_view == View::Lyrics {
+                                View::Discover
+                            } else {
+                                self.prev_view
+                            };
+                            return self.switch_view(back);
+                        }
                     }
                     View::Account => {
                         let back = if self.prev_view == View::Account {
@@ -2473,7 +2482,24 @@ impl App {
             View::Settings => {
                 step_index(&mut self.settings_selected, SettingsField::ALL.len(), delta);
             }
-            View::Account | View::Lyrics => {}
+            View::Lyrics => {
+                if let Some(doc) = self.lyrics.as_ref().filter(|d| !d.lines.is_empty()) {
+                    let base = self
+                        .lyrics_cursor
+                        .or_else(|| {
+                            active_lyric_index(
+                                &doc.lines,
+                                self.playback.position_ms,
+                                doc.offset_ms,
+                            )
+                        })
+                        .unwrap_or(0);
+                    let max_idx = doc.lines.len().saturating_sub(1) as isize;
+                    let next = (base as isize + delta).clamp(0, max_idx) as usize;
+                    self.lyrics_cursor = Some(next);
+                }
+            }
+            View::Account => {}
         }
     }
 
@@ -3013,7 +3039,16 @@ impl App {
                     self.adjust_selected_setting(1)
                 }
             }
-            View::Lyrics => Action::None,
+            View::Lyrics => {
+                if let (Some(idx), Some(doc)) = (self.lyrics_cursor, self.lyrics.as_ref()) {
+                    if let Some(line) = doc.lines.get(idx) {
+                        let target_ms = (line.time_ms as i64 - doc.offset_ms).max(0) as u64;
+                        self.lyrics_cursor = None;
+                        return Action::Seek(target_ms);
+                    }
+                }
+                Action::None
+            }
         }
     }
 

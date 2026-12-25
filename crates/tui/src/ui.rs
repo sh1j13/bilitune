@@ -728,7 +728,7 @@ pub fn render(frame: &mut Frame<'_>, app: &mut App) {
 
     if !colors.native_ansi {
         frame.render_widget(
-            Block::default().style(Style::default().bg(colors.bg).fg(colors.text)),
+            Block::default().style(Style::default().bg(colors.surface).fg(colors.text)),
             area,
         );
     }
@@ -1354,27 +1354,32 @@ fn render_centered_lyrics(
     };
 
     let active_idx = active_lyric_index(&doc.lines, app.playback.position_ms, doc.offset_ms);
+    let cursor_idx = app
+        .lyrics_cursor
+        .filter(|&i| i < doc.lines.len());
+    let focus_idx = cursor_idx.or(active_idx);
     let active_color = dominant_accent.unwrap_or(colors.accent);
     let far_dim = if colors.native_ansi {
         Color::DarkGray
     } else {
-        lerp_color(colors.bg, colors.text_muted, 0.45)
+        lerp_color(colors.surface, colors.text_muted, 0.45)
     };
     let trans_far_dim = if colors.native_ansi {
         Color::DarkGray
     } else {
-        lerp_color(colors.bg, colors.text_muted, 0.55)
+        lerp_color(colors.surface, colors.text_muted, 0.55)
     };
 
     let mut rows: Vec<Line<'_>> = Vec::with_capacity(doc.lines.len() * 2);
     let mut target_row = 0usize;
 
     for (idx, line) in doc.lines.iter().enumerate() {
-        let dist = active_idx
+        let dist = focus_idx
             .map(|a| a.abs_diff(idx))
             .unwrap_or(idx.saturating_add(1));
-        let is_active = dist == 0;
-        if is_active {
+        let is_active = active_idx == Some(idx);
+        let is_cursor = cursor_idx == Some(idx);
+        if focus_idx == Some(idx) {
             target_row = rows.len();
         }
         let main_style = match dist {
@@ -1385,7 +1390,36 @@ fn render_centered_lyrics(
             2 | 3 => Style::default().fg(colors.text_muted),
             _ => Style::default().fg(far_dim),
         };
-        if is_active {
+        if is_cursor {
+            let ts = format_ms(line.time_ms);
+            let prefix = if is_active { "▶ " } else { "› " };
+            let text_budget = (area.width as usize).saturating_sub(20).max(8);
+            let body = truncate_to_width(&line.text, text_budget);
+            rows.push(
+                Line::from(vec![
+                    Span::styled(
+                        format!(" {prefix}[{ts}] "),
+                        Style::default()
+                            .fg(active_color)
+                            .bg(colors.active_bg)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(
+                        body,
+                        Style::default()
+                            .fg(colors.active_fg)
+                            .bg(colors.active_bg)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(
+                        "  [回车跳转] ",
+                        Style::default()
+                            .fg(colors.text_secondary)
+                            .bg(colors.active_bg),
+                    ),
+                ]),
+            );
+        } else if is_active {
             let lit = karaoke_lit_char_count(
                 &doc.lines,
                 idx,
@@ -4252,7 +4286,7 @@ fn context_shortcut_footer(app: &App) -> &'static str {
             }
         },
         View::Queue => "[回车]播放 [d]移除 [J/K]排序 [C]清空 [s]模式 [5]歌词 [?]帮助",
-        View::Lyrics => "[t]开关翻译 [[/]]偏移±200ms [c]主题 [空格]播/停 [n/p]切歌 [?]帮助",
+        View::Lyrics => "[↑/↓]选句 [回车]跳转播放 [t]翻译 [[/]]偏移±200ms [c]主题 [空格]播/停 [?]帮助",
         View::Account => "[u]扫码登录 [S]短信登录 [L]退出登录 [Esc]返回 [?]帮助",
         View::Settings => "[j/k]选择 [←/→/回车]修改 [c]切主题 [?]帮助",
         View::Pages => "[回车]从此处播分集 [A]从头播全部分集 [r]刷新 [Esc]返回",
