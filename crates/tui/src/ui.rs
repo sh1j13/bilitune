@@ -4394,7 +4394,6 @@ fn render_account_view(
                                 app.config.avatar_style.label(),
                                 Style::default().fg(colors.accent),
                             ),
-                            Span::styled(" [a]", Style::default().fg(colors.text_muted)),
                         ]));
                         info_lines.push(Line::from(Span::styled(
                             truncate_to_width("[u] 扫码  [S] 短信  [L] 退出", iw as usize),
@@ -4413,7 +4412,6 @@ fn render_account_view(
                                 app.config.avatar_style.label(),
                                 Style::default().fg(colors.accent),
                             ),
-                            Span::styled(" [a]", Style::default().fg(colors.text_muted)),
                         ]));
                         info_lines.push(Line::from(""));
                         info_lines.push(Line::from(Span::styled(
@@ -4957,11 +4955,7 @@ fn render_account_view(
         render_list_footer(
             frame,
             footer_area,
-            &format!(
-                "{} · 共 {} 首   [回车]播放排行  [[/]]切周榜/总榜  [r]刷新",
-                app.ranking_tab.label(),
-                entries.len()
-            ),
+            &format!("{} · 共 {} 首", app.ranking_tab.label(), entries.len()),
             colors,
         );
     }
@@ -5420,7 +5414,7 @@ fn context_shortcut_footer(app: &App) -> &'static str {
         },
         View::Queue => "[回车]播放 [d]移除 [J/K]排序 [C]清空 [s]模式 [l]歌词 [?]帮助",
         View::Lyrics => "[↑/↓]选句 [回车]跳转播放 [t]翻译 [[/]]偏移±200ms [o]播放列表 [c]主题 [?]帮助",
-        View::Account => "[回车]播排行 [[/]]周榜/总榜 [a]换头像 [r]刷新 [u]扫码 [S]短信 [L]退出 [Esc]返回",
+        View::Account => "[回车]播排行 [[/]]周榜/总榜 [a]换头像 [r]刷新 [Esc]返回 [?]帮助",
         View::Settings => "[j/k]选择 [←/→/回车]修改 [o]播放列表 [c]切主题 [?]帮助",
         View::Pages => "[回车]从此处播分集 [A]从头播全部分集 [r]刷新 [Esc]返回",
     }
