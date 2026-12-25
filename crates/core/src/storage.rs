@@ -558,6 +558,8 @@ impl LibraryStore {
             unique_tracks,
             &all_time_top,
         )?;
+        let weekly_daily_counts = self.query_weekly_daily_counts(since_ms)?;
+        let time_distribution_pct = self.query_time_distribution_pct(total_plays)?;
 
         Ok(ListeningStats {
             total_listened_ms,
@@ -566,7 +568,82 @@ impl LibraryStore {
             weekly_top,
             all_time_top,
             annual_tags,
+            weekly_daily_counts,
+            time_distribution_pct,
         })
+    }
+
+    fn query_weekly_daily_counts(&self, since_ms: i64) -> Result<[u64; 7]> {
+        let mut counts = [0u64; 7]; // 0=周一 .. 6=周日
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT CAST(strftime('%w', played_at_ms / 1000, 'unixepoch', 'localtime') AS INTEGER) AS wd,
+                        COUNT(*)
+                 FROM play_events
+                 WHERE played_at_ms >= ?1
+                 GROUP BY wd",
+            )
+            .map_err(sqlite_err)?;
+        let rows = stmt
+            .query_map(params![since_ms], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+            })
+            .map_err(sqlite_err)?;
+        for row in rows {
+            let (wd, cnt) = row.map_err(sqlite_err)?;
+            // SQLite %w: 0=Sun, 1=Mon, ..., 6=Sat -> map to 0=Mon .. 6=Sun
+            let idx = if wd == 0 {
+                6
+            } else {
+                ((wd - 1).clamp(0, 5)) as usize
+            };
+            counts[idx] = counts[idx].saturating_add(u64::try_from(cnt).unwrap_or(0));
+        }
+        Ok(counts)
+    }
+
+    fn query_time_distribution_pct(&self, total_plays: u64) -> Result<[u8; 4]> {
+        if total_plays == 0 {
+            return Ok([0; 4]);
+        }
+        let mut buckets = [0u64; 4]; // 0: 晨(5-10), 1: 昼(11-17), 2: 昏(18-21), 3: 夜(22-4)
+        let mut stmt = self
+            .conn
+            .prepare("SELECT local_hour, COUNT(*) FROM play_events GROUP BY local_hour")
+            .map_err(sqlite_err)?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))
+            .map_err(sqlite_err)?;
+        for row in rows {
+            let (h, cnt) = row.map_err(sqlite_err)?;
+            let idx = match h.rem_euclid(24) {
+                5..=10 => 0,
+                11..=17 => 1,
+                18..=21 => 2,
+                _ => 3,
+            };
+            buckets[idx] += u64::try_from(cnt).unwrap_or(0);
+        }
+        let mut pct = [0u8; 4];
+        let mut sum = 0u8;
+        let mut max_idx = 0usize;
+        for i in 0..4 {
+            let v = ((buckets[i].saturating_mul(100) + total_plays / 2) / total_plays).min(100) as u8;
+            pct[i] = v;
+            sum = sum.saturating_add(v);
+            if buckets[i] > buckets[max_idx] {
+                max_idx = i;
+            }
+        }
+        if sum != 100 && total_plays > 0 {
+            if sum > 100 {
+                pct[max_idx] = pct[max_idx].saturating_sub(sum - 100);
+            } else {
+                pct[max_idx] = pct[max_idx].saturating_add(100 - sum);
+            }
+        }
+        Ok(pct)
     }
 
     fn query_rank_entries(

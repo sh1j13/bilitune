@@ -334,6 +334,12 @@ pub struct ListeningStats {
     pub weekly_top: Vec<ListeningRankEntry>,
     pub all_time_top: Vec<ListeningRankEntry>,
     pub annual_tags: Vec<AnnualTag>,
+    /// Play counts for Monday (0) .. Sunday (6) over the last 7 days.
+    #[serde(default)]
+    pub weekly_daily_counts: [u64; 7],
+    /// Time-of-day distribution percentages: [晨(5-10), 昼(11-17), 昏(18-21), 夜(22-4)].
+    #[serde(default)]
+    pub time_distribution_pct: [u8; 4],
 }
 
 #[cfg(test)]

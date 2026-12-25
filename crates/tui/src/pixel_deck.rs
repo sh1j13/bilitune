@@ -1758,6 +1758,66 @@ pub fn render_ui_icon_kitty_rgba32(icon: UiIcon, fg: [u8; 3]) -> (u32, u32, Vec<
     (out_w as u32, out_h as u32, rgba)
 }
 
+/// Render a cute `18 × 18` pixel-art headphone smiley avatar (4× upscaled to `72 × 72` RGBA32)
+/// for the Personal Center account card, matching the active theme colors.
+pub fn render_pixel_avatar_kitty_rgba32(theme: ThemePreset) -> (u32, u32, Vec<u8>) {
+    const W: usize = 18;
+    const H: usize = 18;
+    const SCALE: usize = 4;
+    const GRID: [&str; H] = [
+        "..................",
+        ".....CCCCCCCC.....",
+        "...CC........CC...",
+        "..CC..........CC..",
+        "..C............C..",
+        ".PC............CP.",
+        ".PP...PP..PP...PP.",
+        ".PP...PP..PP...PP.",
+        ".PP............PP.",
+        ".PP............PP.",
+        ".PP..P......P..PP.",
+        ".PP...PP..PP...PP.",
+        "..P....PPPP....P..",
+        "..................",
+        ".....PPPPPPPP.....",
+        "..................",
+        "..................",
+        "..................",
+    ];
+
+    let p = PixelPalette::from_theme(theme);
+    let band = p.alt_hi;   // crisp cyan/secondary headband
+    let face = p.accent;   // vibrant mauve/accent face & earcups
+
+    let out_w = W * SCALE;
+    let out_h = H * SCALE;
+    let mut rgba = vec![0u8; out_w * out_h * 4];
+    for (ly, row) in GRID.iter().enumerate() {
+        for (lx, ch) in row.chars().take(W).enumerate() {
+            let color = match ch {
+                'C' => Some(band),
+                'P' => Some(face),
+                _ => None,
+            };
+            let Some([r, g, b]) = color else {
+                continue;
+            };
+            for sy in 0..SCALE {
+                let py = ly * SCALE + sy;
+                for sx in 0..SCALE {
+                    let px = lx * SCALE + sx;
+                    let idx = (py * out_w + px) * 4;
+                    rgba[idx] = r;
+                    rgba[idx + 1] = g;
+                    rgba[idx + 2] = b;
+                    rgba[idx + 3] = 255;
+                }
+            }
+        }
+    }
+    (out_w as u32, out_h as u32, rgba)
+}
+
 /// Render a crisp `18 × 18` logical pixel-art BiliTv mini-logo (4× nearest-neighbor upscaled to
 /// `72 × 72` RGBA32 with transparent background) for the top-left `BILI MUSIC` brand slot in Kitty.
 pub fn render_bili_tv_logo_kitty_rgba32(theme: ThemePreset) -> (u32, u32, Vec<u8>) {

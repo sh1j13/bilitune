@@ -13,7 +13,7 @@ use crate::app::{App, View};
 use crate::cover_art::render_cover_rounded_rect_rgb24;
 use crate::pixel_deck::{
     DECK_ASPECT_RATIO, KITTY_OUT_H, KITTY_OUT_W, UiIcon, render_bili_tv_logo_kitty_rgba32,
-    render_pixel_deck_kitty_rgba32, render_ui_icon_kitty_rgba32,
+    render_pixel_avatar_kitty_rgba32, render_pixel_deck_kitty_rgba32, render_ui_icon_kitty_rgba32,
 };
 use crate::ui::{MIN_HEIGHT, MIN_WIDTH, compute_layout};
 use crate::visualizer::theme_colors;
@@ -24,6 +24,7 @@ const LOGO_IMAGE_ID: u32 = 3;
 const NAV_ICON_BASE_ID: u32 = 4; // IDs 4, 5, 6, 7 for Home, Search, Library, Settings
 const VOL_ICON_ID: u32 = 8;
 const QUEUE_ICON_ID: u32 = 9;
+const AVATAR_IMAGE_ID: u32 = 10;
 const CHUNK_SIZE: usize = 4096;
 const COVER_BASE_H_PX: f32 = 220.0;
 
@@ -281,12 +282,14 @@ pub struct KittyOverlayManager {
     nav_icons_visible: [bool; 4],
     vol_icon_visible: bool,
     queue_icon_visible: bool,
+    avatar_visible: bool,
     last_cover: Option<CoverCacheKey>,
     last_deck: Option<DeckCacheKey>,
     last_logo: Option<(Rect, ThemePreset, u16)>,
     last_nav_icons: [Option<IconCacheKey>; 4],
     last_vol_icon: Option<IconCacheKey>,
     last_queue_icon: Option<IconCacheKey>,
+    last_avatar: Option<(Rect, ThemePreset, u16)>,
 }
 
 impl KittyOverlayManager {
@@ -299,12 +302,14 @@ impl KittyOverlayManager {
             nav_icons_visible: [false; 4],
             vol_icon_visible: false,
             queue_icon_visible: false,
+            avatar_visible: false,
             last_cover: None,
             last_deck: None,
             last_logo: None,
             last_nav_icons: [None, None, None, None],
             last_vol_icon: None,
             last_queue_icon: None,
+            last_avatar: None,
         }
     }
 
@@ -321,7 +326,8 @@ impl KittyOverlayManager {
             || self.logo_visible
             || self.nav_icons_visible.iter().any(|&v| v)
             || self.vol_icon_visible
-            || self.queue_icon_visible;
+            || self.queue_icon_visible
+            || self.avatar_visible;
         if any_visible {
             clear_all_kitty_images(out)?;
             out.flush()?;
@@ -331,12 +337,14 @@ impl KittyOverlayManager {
             self.nav_icons_visible = [false; 4];
             self.vol_icon_visible = false;
             self.queue_icon_visible = false;
+            self.avatar_visible = false;
             self.last_cover = None;
             self.last_deck = None;
             self.last_logo = None;
             self.last_nav_icons = [None, None, None, None];
             self.last_vol_icon = None;
             self.last_queue_icon = None;
+            self.last_avatar = None;
         }
         Ok(())
     }
@@ -491,14 +499,37 @@ impl KittyOverlayManager {
             flushed = true;
         }
 
-        let obstructed = app.help_open
+        let modal_open = app.help_open
             || app.queue_modal_open
             || app.qr_modal.is_some()
             || app.sms_modal.is_some()
             || app.new_playlist_modal.is_some()
             || app.rename_playlist_modal.is_some()
-            || app.add_to_playlist_modal.is_some()
-            || !matches!(app.view, View::Discover | View::Settings);
+            || app.add_to_playlist_modal.is_some();
+
+        // 0d. Personal Center pixel headphone avatar (Image ID 10)
+        if !modal_open && app.view == View::Account {
+            if let Some(av_rect) = regions.account_avatar {
+                let key = (av_rect, theme, aspect_milli);
+                if self.last_avatar != Some(key) {
+                    let (aw, ah, raw) = render_pixel_avatar_kitty_rgba32(theme);
+                    let slot_aspect =
+                        (av_rect.width as f32 * cell_aspect) / (av_rect.height.max(1) as f32);
+                    let (pw, ph, padded) = pad_rgba_to_slot_aspect(aw, ah, &raw, slot_aspect, 0.92);
+                    write_kitty_rgba_image(out, AVATAR_IMAGE_ID, av_rect, pw, ph, &padded)?;
+                    self.avatar_visible = true;
+                    self.last_avatar = Some(key);
+                    flushed = true;
+                }
+            }
+        } else if self.avatar_visible {
+            delete_kitty_image(out, AVATAR_IMAGE_ID)?;
+            self.avatar_visible = false;
+            self.last_avatar = None;
+            flushed = true;
+        }
+
+        let obstructed = modal_open || !matches!(app.view, View::Discover | View::Settings);
 
         if obstructed {
             if self.cover_visible {

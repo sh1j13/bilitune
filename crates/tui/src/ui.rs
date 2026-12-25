@@ -63,6 +63,7 @@ pub struct LayoutRegions {
     pub library_tab_hits: Vec<(Rect, LibraryTab)>,
     pub ranking_tab_hits: Vec<(Rect, RankingTab)>,
     pub account_left: Option<Rect>,
+    pub account_avatar: Option<Rect>,
     pub table_header: Option<Rect>,
     pub main_list: Rect,
     pub list_footer: Option<Rect>,
@@ -628,30 +629,30 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
             }
             View::Account => {
                 if main_inner.height >= 4 {
-                    let has_gap = main_inner.height >= 8;
-                    let mut vcs = vec![Constraint::Length(1)];
-                    if has_gap {
-                        vcs.push(Constraint::Length(1));
-                    }
-                    let body_i = vcs.len();
-                    vcs.push(Constraint::Min(1));
-                    let vchunks = Layout::default()
-                        .direction(Direction::Vertical)
-                        .constraints(vcs)
-                        .split(main_inner);
-                    regions.panel_header = Some(vchunks[0]);
-
-                    let body_area = vchunks[body_i];
-                    let right_area = if body_area.width >= 76 && body_area.height >= 10 {
+                    let body_area = if main_inner.height >= 12 {
+                        Rect::new(
+                            main_inner.x,
+                            main_inner.y + 1,
+                            main_inner.width,
+                            main_inner.height.saturating_sub(1),
+                        )
+                    } else {
+                        main_inner
+                    };
+                    let right_area = if body_area.width >= 76 && body_area.height >= 12 {
                         let h = Layout::default()
                             .direction(Direction::Horizontal)
                             .constraints([
-                                Constraint::Percentage(36),
+                                Constraint::Percentage(35),
                                 Constraint::Length(2),
-                                Constraint::Percentage(64),
+                                Constraint::Percentage(65),
                             ])
                             .split(body_area);
                         regions.account_left = Some(h[0]);
+                        // Pixel headphone avatar slot inside top-left of Account card
+                        if h[0].width >= 26 && h[0].height >= 24 {
+                            regions.account_avatar = Some(Rect::new(h[0].x + 3, h[0].y + 2, 8, 4));
+                        }
                         h[2]
                     } else if body_area.height >= 12 {
                         let stacked = Layout::default()
@@ -665,12 +666,14 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
                         Rect::default()
                     };
 
-                    if right_area.height >= 3 && right_area.width >= 16 {
-                        let show_footer = right_area.height >= 5;
-                        let mut rcs = vec![Constraint::Length(1)];
-                        if right_area.height >= 6 {
-                            rcs.push(Constraint::Length(1));
-                        }
+                    if right_area.height >= 5 && right_area.width >= 20 {
+                        let show_footer = right_area.height >= 8;
+                        let mut rcs = vec![
+                            Constraint::Length(1), // RankingTab pills + 30s note
+                            Constraint::Length(1), // breathing gap
+                            Constraint::Length(1), // table header (# 曲目/UP主 | 统计 次数)
+                            Constraint::Length(1), // header underline
+                        ];
                         let list_i = rcs.len();
                         rcs.push(Constraint::Min(1));
                         let ft_i = show_footer.then(|| {
@@ -683,6 +686,12 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
                             .constraints(rcs)
                             .split(right_area);
                         regions.sub_header = Some(rchunks[0]);
+                        regions.table_header = Some(Rect::new(
+                            rchunks[2].x,
+                            rchunks[2].y,
+                            rchunks[2].width,
+                            2,
+                        ));
                         regions.main_list = rchunks[list_i];
                         if let Some(i) = ft_i {
                             regions.list_footer = Some(rchunks[i]);
@@ -1743,7 +1752,7 @@ fn render_main_panel(
         View::Queue => " ≡ 播放队列 ",
         View::Lyrics => " ♫ 歌词显示 ",
         View::Settings => " ⚙ 设置 ",
-        View::Account => " ● 账号与登录 ",
+        View::Account => " ● 个人中心 ",
         View::Pages => " ▤ 视频分集 ",
         View::Discover => " 首页 ",
     };
@@ -4262,6 +4271,17 @@ fn format_listening_duration(total_ms: u64) -> String {
     }
 }
 
+fn format_kpi_hours(total_ms: u64) -> String {
+    let total_mins = total_ms / 60_000;
+    if total_mins >= 60 {
+        format!("{:.1}h", total_ms as f64 / 3_600_000.0)
+    } else if total_mins > 0 {
+        format!("{total_mins}m")
+    } else {
+        "0.0h".into()
+    }
+}
+
 fn render_account_view(
     frame: &mut Frame<'_>,
     regions: &LayoutRegions,
@@ -4273,45 +4293,28 @@ fn render_account_view(
     } else {
         Style::default().bg(colors.surface)
     };
+    let div_fg = if colors.native_ansi {
+        colors.border
+    } else {
+        lerp_color(colors.surface, colors.border, 0.45)
+    };
 
-    if let Some(hdr) = regions.panel_header {
-        let left = " 个人档案与听歌排行";
-        let right = "单次收听满 30 秒计入统计 ";
-        let w = hdr.width as usize;
-        let gap = w
-            .saturating_sub(Line::from(left).width())
-            .saturating_sub(Line::from(right).width());
-        frame.render_widget(
-            Paragraph::new(Line::from(vec![
-                Span::styled(
-                    left,
-                    Style::default()
-                        .fg(colors.text)
-                        .add_modifier(Modifier::BOLD),
-                ),
-                Span::raw(" ".repeat(gap)),
-                Span::styled(right, Style::default().fg(colors.text_muted)),
-            ])),
-            hdr,
-        );
-    }
-
-    // Left column: Account Card + Listening Stats Card + Annual Tags Card
+    // Left column: 账号信息 + 听歌总览 (3-col KPI + 近7日活跃度) + 听歌年度标签 (2×2徽章 + 时段分布)
     if let Some(left_area) = regions.account_left {
         let stats = &app.listening_stats;
-        if left_area.height >= 20 {
+        if left_area.height >= 24 && left_area.width >= 26 {
             let lchunks = Layout::default()
                 .direction(Direction::Vertical)
                 .constraints([
-                    Constraint::Length(8),
-                    Constraint::Length(1),
-                    Constraint::Length(7),
-                    Constraint::Length(1),
-                    Constraint::Min(5),
+                    Constraint::Length(8),  // 账号信息 (pixel avatar + info)
+                    Constraint::Length(1),  // gap
+                    Constraint::Length(13), // 听歌总览 (3-col KPI + 7-day bar chart)
+                    Constraint::Length(1),  // gap
+                    Constraint::Min(9),     // 听歌年度标签 (2x2 tags + 时段分布)
                 ])
                 .split(left_area);
 
-            // 1. Account info card
+            // ── 1. 账号信息卡片 ──
             let acc_block = Block::default()
                 .title(Span::styled(
                     " 账号信息 ",
@@ -4326,47 +4329,91 @@ fn render_account_view(
             let acc_inner = acc_block.inner(lchunks[0]);
             frame.render_widget(acc_block, lchunks[0]);
 
-            let mut acc_lines = Vec::new();
-            if app.auth_status.logged_in {
-                acc_lines.push(Line::from(vec![
-                    Span::styled(" ● ", Style::default().fg(colors.success)),
-                    Span::styled(
-                        app.auth_status
-                            .username
-                            .as_deref()
-                            .unwrap_or("已登录哔哩哔哩"),
-                        Style::default()
-                            .fg(colors.text)
-                            .add_modifier(Modifier::BOLD),
-                    ),
-                ]));
-                if let Some(uid) = &app.auth_status.uid {
-                    acc_lines.push(Line::from(vec![
-                        Span::styled("   UID  ", Style::default().fg(colors.text_muted)),
-                        Span::styled(uid.as_str(), Style::default().fg(colors.text_secondary)),
-                    ]));
+            if acc_inner.width >= 20 && acc_inner.height >= 5 {
+                // Corner-bracketed avatar box on the left (10×6 inside acc_inner)
+                let bx = acc_inner.x + 1;
+                let by = acc_inner.y;
+                frame.render_widget(
+                    Paragraph::new(Line::from(vec![
+                        Span::styled("┌", Style::default().fg(colors.border)),
+                        Span::raw("        "),
+                        Span::styled("┐", Style::default().fg(colors.border)),
+                    ])),
+                    Rect::new(bx, by, 10.min(acc_inner.width), 1),
+                );
+                if !app.kitty_graphics {
+                    let fallback = vec![
+                        Line::from(Span::styled("  ╭──╮  ", Style::default().fg(colors.accent_alt))),
+                        Line::from(Span::styled(" ▐•  •▌ ", Style::default().fg(colors.accent))),
+                        Line::from(Span::styled(" ▐ ╰╯ ▌ ", Style::default().fg(colors.accent))),
+                        Line::from(Span::styled("  ▀▀▀▀  ", Style::default().fg(colors.accent_alt))),
+                    ];
+                    frame.render_widget(
+                        Paragraph::new(fallback),
+                        Rect::new(bx + 1, by + 1, 8.min(acc_inner.width.saturating_sub(2)), 4),
+                    );
                 }
-                acc_lines.push(Line::from(""));
-                acc_lines.push(Line::from(Span::styled(
-                    " [u] 扫码  [S] 短信  [L] 退出",
-                    Style::default().fg(colors.text_muted),
-                )));
-            } else {
-                acc_lines.push(Line::from(Span::styled(
-                    " ○ 未登录（游客模式）",
-                    Style::default()
-                        .fg(colors.warning)
-                        .add_modifier(Modifier::BOLD),
-                )));
-                acc_lines.push(Line::from(""));
-                acc_lines.push(Line::from(Span::styled(
-                    " [u] 扫码登录   [S] 短信登录",
-                    Style::default().fg(colors.text_secondary),
-                )));
-            }
-            frame.render_widget(Paragraph::new(acc_lines).wrap(Wrap { trim: false }), acc_inner);
+                if acc_inner.height >= 6 {
+                    frame.render_widget(
+                        Paragraph::new(Line::from(vec![
+                            Span::styled("└", Style::default().fg(colors.border)),
+                            Span::raw("        "),
+                            Span::styled("┘", Style::default().fg(colors.border)),
+                        ])),
+                        Rect::new(bx, by + 5, 10.min(acc_inner.width), 1),
+                    );
+                }
 
-            // 2. Listening overview stats card
+                // Right info next to avatar
+                let ix = bx + 12;
+                let iw = (acc_inner.x + acc_inner.width).saturating_sub(ix);
+                if iw >= 8 {
+                    let mut info_lines = Vec::new();
+                    if app.auth_status.logged_in {
+                        info_lines.push(Line::from(Span::styled(
+                            truncate_to_width(
+                                app.auth_status.username.as_deref().unwrap_or("已登录"),
+                                iw as usize,
+                            ),
+                            Style::default()
+                                .fg(colors.accent_alt)
+                                .add_modifier(Modifier::BOLD),
+                        )));
+                        if let Some(uid) = &app.auth_status.uid {
+                            info_lines.push(Line::from(vec![
+                                Span::styled("UID  ", Style::default().fg(colors.text_muted)),
+                                Span::styled(
+                                    uid.as_str(),
+                                    Style::default().fg(colors.text_secondary),
+                                ),
+                            ]));
+                        }
+                        info_lines.push(Line::from(""));
+                        info_lines.push(Line::from(Span::styled(
+                            truncate_to_width("[u] 扫码   [S] 短信   [L] 退出", iw as usize),
+                            Style::default().fg(colors.text_muted),
+                        )));
+                    } else {
+                        info_lines.push(Line::from(Span::styled(
+                            "游客模式",
+                            Style::default()
+                                .fg(colors.warning)
+                                .add_modifier(Modifier::BOLD),
+                        )));
+                        info_lines.push(Line::from(""));
+                        info_lines.push(Line::from(Span::styled(
+                            truncate_to_width("[u] 扫码登录  [S] 短信登录", iw as usize),
+                            Style::default().fg(colors.text_secondary),
+                        )));
+                    }
+                    frame.render_widget(
+                        Paragraph::new(info_lines),
+                        Rect::new(ix, by + 1, iw, acc_inner.height.saturating_sub(1)),
+                    );
+                }
+            }
+
+            // ── 2. 听歌总览卡片（3列KPI + 近7日活跃度柱状图）──
             let stat_block = Block::default()
                 .title(Span::styled(
                     " 听歌总览 ",
@@ -4381,38 +4428,117 @@ fn render_account_view(
             let stat_inner = stat_block.inner(lchunks[2]);
             frame.render_widget(stat_block, lchunks[2]);
 
-            let dur_str = format_listening_duration(stats.total_listened_ms);
-            let stat_lines = vec![
-                Line::from(vec![
-                    Span::styled(" 累计听歌时长  ", Style::default().fg(colors.text_muted)),
-                    Span::styled(
-                        dur_str,
-                        Style::default()
-                            .fg(colors.accent)
-                            .add_modifier(Modifier::BOLD),
-                    ),
-                ]),
-                Line::from(""),
-                Line::from(vec![
-                    Span::styled(" 累计有效听歌  ", Style::default().fg(colors.text_muted)),
-                    Span::styled(
-                        format!("{} 次", stats.total_plays),
-                        Style::default()
-                            .fg(colors.accent_alt)
-                            .add_modifier(Modifier::BOLD),
-                    ),
-                    Span::styled("   ·   ", Style::default().fg(colors.border)),
-                    Span::styled(
-                        format!("{} 首歌", stats.unique_tracks),
-                        Style::default()
-                            .fg(colors.text)
-                            .add_modifier(Modifier::BOLD),
-                    ),
-                ]),
-            ];
-            frame.render_widget(Paragraph::new(stat_lines), stat_inner);
+            if stat_inner.height >= 9 && stat_inner.width >= 20 {
+                let sw = stat_inner.width;
+                let col_w = sw / 3;
+                let kpi_items = [
+                    (format_kpi_hours(stats.total_listened_ms), "累计时长", colors.accent_alt),
+                    (format!("{}次", stats.total_plays), "有效听歌", colors.accent),
+                    (format!("{}首", stats.unique_tracks), "曲目", colors.text),
+                ];
+                for (i, (val, lbl, col)) in kpi_items.iter().enumerate() {
+                    let cx = stat_inner.x + (i as u16) * col_w;
+                    let cw = if i == 2 {
+                        (stat_inner.x + sw).saturating_sub(cx)
+                    } else {
+                        col_w
+                    };
+                    frame.render_widget(
+                        Paragraph::new(Line::from(Span::styled(
+                            val.as_str(),
+                            Style::default().fg(*col).add_modifier(Modifier::BOLD),
+                        )))
+                        .alignment(Alignment::Center),
+                        Rect::new(cx, stat_inner.y + 1, cw, 1),
+                    );
+                    frame.render_widget(
+                        Paragraph::new(Line::from(Span::styled(
+                            *lbl,
+                            Style::default().fg(colors.text_muted),
+                        )))
+                        .alignment(Alignment::Center),
+                        Rect::new(cx, stat_inner.y + 2, cw, 1),
+                    );
+                    if i < 2 {
+                        let sep_x = cx + col_w;
+                        if sep_x < stat_inner.x + sw {
+                            for dy in 1..=2 {
+                                frame.render_widget(
+                                    Paragraph::new(Span::styled(
+                                        "│",
+                                        Style::default().fg(div_fg),
+                                    )),
+                                    Rect::new(sep_x, stat_inner.y + dy, 1, 1),
+                                );
+                            }
+                        }
+                    }
+                }
 
-            // 3. Annual listening tags card
+                // Divider + "近7日活跃度"
+                frame.render_widget(
+                    Paragraph::new(Span::styled(
+                        "─".repeat(sw as usize),
+                        Style::default().fg(div_fg),
+                    )),
+                    Rect::new(stat_inner.x, stat_inner.y + 4, sw, 1),
+                );
+                frame.render_widget(
+                    Paragraph::new(Span::styled(
+                        " 近7日活跃度",
+                        Style::default().fg(colors.text_secondary),
+                    )),
+                    Rect::new(stat_inner.x, stat_inner.y + 5, sw, 1),
+                );
+
+                // 7-day stacked bar chart (rows y+6..=y+9 for 4 levels, y+10 for 周一..周日)
+                let days = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+                let max_day = stats.weekly_daily_counts.iter().copied().max().unwrap_or(0);
+                let chart_y = stat_inner.y + 6;
+                let slot_w = (sw / 7).max(4);
+                let total_chart_w = slot_w * 7;
+                let chart_x0 = stat_inner.x + sw.saturating_sub(total_chart_w) / 2;
+
+                for (d, &day_lbl) in days.iter().enumerate() {
+                    let cnt = stats.weekly_daily_counts[d];
+                    let level = if max_day == 0 || cnt == 0 {
+                        0usize
+                    } else {
+                        (((cnt as f64 / max_day as f64) * 4.0).ceil() as usize).clamp(1, 4)
+                    };
+                    let dx = chart_x0 + (d as u16) * slot_w;
+                    for row in 0..4usize {
+                        let lvl_from_bot = 4 - row; // top=4, bottom=1
+                        let bar_y = chart_y + row as u16;
+                        if bar_y >= stat_inner.y + stat_inner.height.saturating_sub(1) {
+                            continue;
+                        }
+                        if lvl_from_bot <= level {
+                            let col = if lvl_from_bot >= 3 {
+                                colors.accent
+                            } else {
+                                colors.accent_alt
+                            };
+                            frame.render_widget(
+                                Paragraph::new(Span::styled("███", Style::default().fg(col)))
+                                    .alignment(Alignment::Center),
+                                Rect::new(dx, bar_y, slot_w, 1),
+                            );
+                        }
+                    }
+                    let lbl_y = (chart_y + 4).min(stat_inner.y + stat_inner.height - 1);
+                    frame.render_widget(
+                        Paragraph::new(Span::styled(
+                            day_lbl,
+                            Style::default().fg(colors.text_muted),
+                        ))
+                        .alignment(Alignment::Center),
+                        Rect::new(dx, lbl_y, slot_w, 1),
+                    );
+                }
+            }
+
+            // ── 3. 听歌年度标签卡片（2×2徽章 + 时段分布）──
             let tag_block = Block::default()
                 .title(Span::styled(
                     " 听歌年度标签 ",
@@ -4427,37 +4553,118 @@ fn render_account_view(
             let tag_inner = tag_block.inner(lchunks[4]);
             frame.render_widget(tag_block, lchunks[4]);
 
-            if stats.annual_tags.is_empty() {
-                frame.render_widget(
-                    Paragraph::new(Line::from(Span::styled(
-                        " 完整收听歌曲满 30 秒后，将自动生成你的专属年度听歌标签。",
-                        Style::default().fg(colors.text_muted),
-                    )))
-                    .wrap(Wrap { trim: true }),
-                    tag_inner,
-                );
-            } else {
-                let mut tag_lines = Vec::new();
-                for tag in &stats.annual_tags {
-                    let (icon, col) = match tag.category.as_str() {
-                        "time" => ("◷", colors.accent_alt),
-                        "habit" => ("♥", colors.accent),
-                        "artist" => ("★", colors.warning),
-                        _ => ("◆", colors.success),
-                    };
-                    tag_lines.push(Line::from(vec![
-                        Span::raw(" "),
-                        Span::styled(
-                            format!(" {icon} {} ", tag.label),
-                            Style::default()
-                                .fg(col)
-                                .bg(colors.active_bg)
-                                .add_modifier(Modifier::BOLD),
-                        ),
-                    ]));
-                    tag_lines.push(Line::from(""));
+            if tag_inner.height >= 4 && tag_inner.width >= 18 {
+                let tw = tag_inner.width;
+                if stats.annual_tags.is_empty() {
+                    frame.render_widget(
+                        Paragraph::new(Line::from(Span::styled(
+                            " 完整收听歌曲满 30 秒后自动生成年度标签。",
+                            Style::default().fg(colors.text_muted),
+                        )))
+                        .wrap(Wrap { trim: true }),
+                        Rect::new(tag_inner.x, tag_inner.y + 1, tw, 2),
+                    );
+                } else {
+                    // Render tags in 2-per-row compact pill grid
+                    for (pair_idx, pair) in stats.annual_tags.chunks(2).take(2).enumerate() {
+                        let ty = tag_inner.y + 1 + (pair_idx as u16) * 2;
+                        if ty >= tag_inner.y + tag_inner.height {
+                            break;
+                        }
+                        let mut spans = vec![Span::raw(" ")];
+                        for (j, tag) in pair.iter().enumerate() {
+                            if j > 0 {
+                                spans.push(Span::raw("  "));
+                            }
+                            let (icon, col) = match tag.category.as_str() {
+                                "time" => ("◷", colors.accent),
+                                "habit" => ("♥", colors.accent_alt),
+                                "artist" => ("★", colors.warning),
+                                _ => ("◆", colors.success),
+                            };
+                            spans.push(Span::styled(
+                                format!(" {icon} {} ", tag.label),
+                                Style::default()
+                                    .fg(col)
+                                    .bg(colors.active_bg)
+                                    .add_modifier(Modifier::BOLD),
+                            ));
+                        }
+                        frame.render_widget(
+                            Paragraph::new(Line::from(spans)),
+                            Rect::new(tag_inner.x, ty, tw, 1),
+                        );
+                    }
                 }
-                frame.render_widget(Paragraph::new(tag_lines), tag_inner);
+
+                // 时段分布 (bottom 4 rows inside tag card when tall enough)
+                if tag_inner.height >= 9 {
+                    let dist_y = tag_inner.y + tag_inner.height - 4;
+                    frame.render_widget(
+                        Paragraph::new(Span::styled(
+                            "─".repeat(tw as usize),
+                            Style::default().fg(div_fg),
+                        )),
+                        Rect::new(tag_inner.x, dist_y, tw, 1),
+                    );
+                    frame.render_widget(
+                        Paragraph::new(Span::styled(
+                            " 时段分布",
+                            Style::default().fg(colors.text_secondary),
+                        )),
+                        Rect::new(tag_inner.x, dist_y + 1, tw, 1),
+                    );
+
+                    let half_w = tw / 2;
+                    let pcts = stats.time_distribution_pct;
+                    let make_bar = |pct: u8, col: Color| -> Vec<Span<'static>> {
+                        let blocks = ((pct as usize + 6) / 13).min(7);
+                        let filled = if pct > 0 { blocks.max(1) } else { 0 };
+                        vec![Span::styled(
+                            "▰".repeat(filled),
+                            Style::default().fg(col),
+                        )]
+                    };
+                    // Row 1: 晨 (left) + 昼 (right)
+                    let mut r1_l = vec![
+                        Span::styled(" 晨 ", Style::default().fg(colors.text_muted)),
+                        Span::styled(format!("{:>2}% ", pcts[0]), Style::default().fg(colors.text_secondary)),
+                    ];
+                    r1_l.extend(make_bar(pcts[0], colors.accent_alt));
+                    frame.render_widget(
+                        Paragraph::new(Line::from(r1_l)),
+                        Rect::new(tag_inner.x, dist_y + 2, half_w, 1),
+                    );
+                    let mut r1_r = vec![
+                        Span::styled(" 昼 ", Style::default().fg(colors.text_muted)),
+                        Span::styled(format!("{:>2}% ", pcts[1]), Style::default().fg(colors.text_secondary)),
+                    ];
+                    r1_r.extend(make_bar(pcts[1], colors.accent));
+                    frame.render_widget(
+                        Paragraph::new(Line::from(r1_r)),
+                        Rect::new(tag_inner.x + half_w, dist_y + 2, tw - half_w, 1),
+                    );
+
+                    // Row 2: 昏 (left) + 夜 (right)
+                    let mut r2_l = vec![
+                        Span::styled(" 昏 ", Style::default().fg(colors.text_muted)),
+                        Span::styled(format!("{:>2}% ", pcts[2]), Style::default().fg(colors.text_secondary)),
+                    ];
+                    r2_l.extend(make_bar(pcts[2], colors.accent_alt));
+                    frame.render_widget(
+                        Paragraph::new(Line::from(r2_l)),
+                        Rect::new(tag_inner.x, dist_y + 3, half_w, 1),
+                    );
+                    let mut r2_r = vec![
+                        Span::styled(" 夜 ", Style::default().fg(colors.text_muted)),
+                        Span::styled(format!("{:>2}% ", pcts[3]), Style::default().fg(colors.text_secondary)),
+                    ];
+                    r2_r.extend(make_bar(pcts[3], colors.accent));
+                    frame.render_widget(
+                        Paragraph::new(Line::from(r2_r)),
+                        Rect::new(tag_inner.x + half_w, dist_y + 3, tw - half_w, 1),
+                    );
+                }
             }
         } else {
             // Compact summary card on short/narrow terminals
@@ -4483,7 +4690,12 @@ fn render_account_view(
                 .collect::<Vec<_>>()
                 .join(" ");
             let lines = vec![
-                Line::from(Span::styled(who, Style::default().fg(colors.text).add_modifier(Modifier::BOLD))),
+                Line::from(Span::styled(
+                    who,
+                    Style::default()
+                        .fg(colors.text)
+                        .add_modifier(Modifier::BOLD),
+                )),
                 Line::from(Span::styled(
                     format!(
                         "累计 {} · {} 次 · {} 首歌",
@@ -4506,14 +4718,18 @@ fn render_account_view(
         }
     }
 
-    // Right column: Ranking sub-tabs + Top 10 / Top 100 ranking cards
+    // ── Right column: Ranking tabs + right-aligned 30s note + Table header + Ranking cards ──
     if let Some(sub) = regions.sub_header {
         let mut spans = Vec::new();
+        let mut left_w = 0usize;
         for (i, &tab) in RankingTab::ALL.iter().enumerate() {
             if i > 0 {
                 spans.push(Span::raw(" "));
+                left_w += 1;
             }
             let active = app.ranking_tab == tab;
+            let lbl = format!(" {} ", tab.label());
+            left_w += Line::from(lbl.as_str()).width();
             let style = if active {
                 Style::default()
                     .fg(colors.active_fg)
@@ -4522,9 +4738,40 @@ fn render_account_view(
             } else {
                 Style::default().fg(colors.text_muted)
             };
-            spans.push(Span::styled(format!(" {} ", tab.label()), style));
+            spans.push(Span::styled(lbl, style));
+        }
+        let right_note = "单次收听满 30 秒计入统计 ";
+        let right_w = Line::from(right_note).width();
+        if (sub.width as usize) > left_w + right_w + 2 {
+            let gap = (sub.width as usize).saturating_sub(left_w + right_w);
+            spans.push(Span::raw(" ".repeat(gap)));
+            spans.push(Span::styled(right_note, Style::default().fg(colors.text_muted)));
         }
         frame.render_widget(Paragraph::new(Line::from(spans)), sub);
+    }
+
+    if let Some(th) = regions.table_header {
+        let w = th.width as usize;
+        let left = "  #   曲目 / UP主";
+        let right = "统计           次数 ";
+        let gap = w.saturating_sub(Line::from(left).width() + Line::from(right).width());
+        frame.render_widget(
+            Paragraph::new(Line::from(vec![
+                Span::styled(left, Style::default().fg(colors.text_muted)),
+                Span::raw(" ".repeat(gap)),
+                Span::styled(right, Style::default().fg(colors.text_muted)),
+            ])),
+            Rect::new(th.x, th.y, th.width, 1),
+        );
+        if th.height >= 2 {
+            frame.render_widget(
+                Paragraph::new(Span::styled(
+                    "─".repeat(w),
+                    Style::default().fg(colors.border),
+                )),
+                Rect::new(th.x, th.y + 1, th.width, 1),
+            );
+        }
     }
 
     if regions.main_list.height == 0 || regions.main_list.width < 12 {
@@ -4557,11 +4804,7 @@ fn render_account_view(
     let vis_items = (regions.main_list.height as usize / stride).max(1);
     let w = regions.main_list.width as usize;
     let max_plays = entries.first().map(|e| e.play_count).unwrap_or(1).max(1);
-    let div_fg = if colors.native_ansi {
-        colors.border
-    } else {
-        lerp_color(colors.surface, colors.border, 0.45)
-    };
+    let bar_cells: usize = if w >= 60 { 12 } else { 8 };
 
     let items: Vec<ListItem<'_>> = entries
         .iter()
@@ -4585,7 +4828,7 @@ fn render_account_view(
             let bar_span = if is_sel {
                 Span::styled(
                     "▌ ",
-                    bg_style.fg(colors.accent).add_modifier(Modifier::BOLD),
+                    bg_style.fg(colors.accent_alt).add_modifier(Modifier::BOLD),
                 )
             } else {
                 Span::styled("  ", bg_style)
@@ -4594,8 +4837,8 @@ fn render_account_view(
             let rank_str = format!("{:02}  ", idx + 1);
             let rank_col = match idx {
                 0 => colors.warning,
-                1 => colors.accent,
-                2 => colors.accent_alt,
+                1 => colors.accent_alt,
+                2 => colors.accent,
                 _ => colors.text_muted,
             };
             let rank_style = bg_style.fg(rank_col).add_modifier(if idx < 3 || is_sel {
@@ -4604,12 +4847,15 @@ fn render_account_view(
                 Modifier::empty()
             });
 
-            // Heat bar (8 blocks) + play count on the right
-            let filled = (((entry.play_count as f64 / max_plays as f64) * 8.0).round() as usize)
-                .clamp(1, 8);
-            let heat_bar = format!("{}{}", "█".repeat(filled), "░".repeat(8 - filled));
-            let count_str = format!(" {:>3} 次 ", entry.play_count);
-            let right_w = Line::from(count_str.as_str()).width() + 9; // count + 8-bar + 1 space
+            // Proportional solid heat bar + play count on the right (matching mockup!)
+            let filled = (((entry.play_count as f64 / max_plays as f64) * bar_cells as f64).round()
+                as usize)
+                .clamp(1, bar_cells);
+            let filled_str = "█".repeat(filled);
+            let empty_str = "░".repeat(bar_cells - filled);
+            let count_str = format!(" {:>3} 次  ", entry.play_count);
+            let right_w = Line::from(count_str.as_str()).width() + bar_cells + 1;
+
             let title_style = if is_playing {
                 bg_style.fg(colors.accent).add_modifier(Modifier::BOLD)
             } else if is_sel {
@@ -4622,7 +4868,7 @@ fn render_account_view(
             } else {
                 colors.text_muted
             });
-            let heart_style = bg_style.fg(colors.accent);
+            let heart_style = bg_style.fg(colors.accent_alt);
             let idx_w = Line::from(rank_str.as_str()).width();
             let title_w = w.saturating_sub(2 + idx_w + right_w);
 
@@ -4638,11 +4884,17 @@ fn render_account_view(
             ));
             row0_spans.push(Span::styled(
                 count_str,
-                bg_style.fg(rank_col).add_modifier(Modifier::BOLD),
+                bg_style
+                    .fg(rank_col)
+                    .add_modifier(if idx < 3 { Modifier::BOLD } else { Modifier::empty() }),
             ));
             row0_spans.push(Span::styled(
-                format!("{heat_bar} "),
-                bg_style.fg(if idx == 0 { colors.warning } else { colors.accent }),
+                filled_str,
+                bg_style.fg(if idx == 0 { colors.warning } else { colors.accent_alt }),
+            ));
+            row0_spans.push(Span::styled(
+                format!("{empty_str} "),
+                bg_style.fg(div_fg),
             ));
 
             if stride <= 1 {
