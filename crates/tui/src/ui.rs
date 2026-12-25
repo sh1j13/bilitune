@@ -411,7 +411,6 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
                 if main_inner.height >= 6 {
                     if app.search_showing_hot_tracks() {
                         let show_recent = !app.recent_searches.is_empty() && main_inner.height >= 10;
-                        let show_th = main_inner.height >= 8;
                         let show_footer = main_inner.height >= 9;
                         let mut cs = vec![Constraint::Length(3), Constraint::Length(1)];
                         let recent_idx = show_recent.then(|| {
@@ -419,13 +418,12 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
                             cs.push(Constraint::Length(2));
                             i
                         });
+                        // 1-row breathing gap before section title when tall enough
+                        if main_inner.height >= 12 {
+                            cs.push(Constraint::Length(1));
+                        }
                         let hot_hdr_idx = cs.len();
                         cs.push(Constraint::Length(1));
-                        let th_idx = show_th.then(|| {
-                            let i = cs.len();
-                            cs.push(Constraint::Length(1));
-                            i
-                        });
                         let list_idx = cs.len();
                         cs.push(Constraint::Min(1));
                         let ft_idx = show_footer.then(|| {
@@ -448,9 +446,6 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
                             ));
                         }
                         regions.search_hot_header = Some(chunks[hot_hdr_idx]);
-                        if let Some(i) = th_idx {
-                            regions.table_header = Some(chunks[i]);
-                        }
                         regions.main_list = chunks[list_idx];
                         if let Some(i) = ft_idx {
                             regions.list_footer = Some(chunks[i]);
@@ -2366,10 +2361,6 @@ fn render_library_view(
             };
             spans.push(Span::styled(format!(" {} ", tab.label()), style));
         }
-        spans.push(Span::styled(
-            "   [[/]] 切换",
-            Style::default().fg(colors.text_muted),
-        ));
         frame.render_widget(Paragraph::new(Line::from(spans)), header_area);
     }
 
@@ -3127,10 +3118,6 @@ fn render_search_view(
             };
             spans.push(Span::styled(format!(" {} ", tab.label()), style));
         }
-        spans.push(Span::styled(
-            "   [[/]] 切换类型  [P] 展开歌单分P  [</>] 翻页",
-            Style::default().fg(colors.text_muted),
-        ));
         frame.render_widget(Paragraph::new(Line::from(spans)), tab_area);
     }
 
@@ -3209,11 +3196,7 @@ fn render_search_view(
         render_list_footer(
             frame,
             footer_area,
-            &format!(
-                "{kind} · 第 {} 页 · 共 {} 首   [< / >] 翻页  [P] 展开分P",
-                app.search_page,
-                app.search_results.len()
-            ),
+            &format!("{kind} · 第 {} 页 · 共 {} 首", app.search_page, app.search_results.len()),
             colors,
         );
     }
@@ -3260,6 +3243,11 @@ fn render_search_empty_state(
             render_recent_searches_row(frame, recent_area, app, colors);
         }
         if let Some(hot_hdr) = regions.search_hot_header {
+            let left_label = format!(" 热门推荐  ·  共 {} 首", app.toplist_tracks.len());
+            let right_label = "时长 ";
+            let gap = (hot_hdr.width as usize).saturating_sub(
+                Line::from(left_label.as_str()).width() + Line::from(right_label).width(),
+            );
             let section_line = Line::from(vec![
                 Span::styled(
                     " 热门推荐",
@@ -3268,9 +3256,11 @@ fn render_search_empty_state(
                         .add_modifier(Modifier::BOLD),
                 ),
                 Span::styled(
-                    "（[回车] 播放  [a] 入队  [/] 搜索）",
+                    format!("  ·  共 {} 首", app.toplist_tracks.len()),
                     Style::default().fg(colors.text_muted),
                 ),
+                Span::raw(" ".repeat(gap)),
+                Span::styled(right_label, Style::default().fg(colors.text_muted)),
             ]);
             frame.render_widget(Paragraph::new(section_line), hot_hdr);
         }
