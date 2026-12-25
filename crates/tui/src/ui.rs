@@ -386,15 +386,19 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
                 // Centered control button hitboxes on row 1 of controls area.
                 let ctrl = cchunks[3];
                 let cy = ctrl.y + if ctrl.height >= 2 { 1 } else { 0 };
-                let show_vol = ctrl.width >= 40;
-                let total_w: u16 = if show_vol { 38 } else { 20 };
+                let show_vol = ctrl.width >= 48;
+                let mode_w = Line::from(format!(" {} ", play_mode_badge(app.playback.play_mode)))
+                    .width() as u16;
+                let vol_w: u16 = if show_vol { 21 } else { 0 };
+                let total_w = mode_w + 1 + 4 + 1 + 5 + 1 + 4 + vol_w;
                 let sx = ctrl.x + ctrl.width.saturating_sub(total_w) / 2;
-                regions.ctrl_mode = Some(Rect::new(sx, cy, 3, 1));
-                regions.ctrl_prev = Some(Rect::new(sx + 4, cy, 3, 1));
-                regions.ctrl_play = Some(Rect::new(sx + 8, cy, 5, 1));
-                regions.ctrl_next = Some(Rect::new(sx + 14, cy, 3, 1));
+                regions.ctrl_mode = Some(Rect::new(sx, cy, mode_w, 1));
+                let px = sx + mode_w + 1;
+                regions.ctrl_prev = Some(Rect::new(px, cy, 4, 1));
+                regions.ctrl_play = Some(Rect::new(px + 5, cy, 5, 1));
+                regions.ctrl_next = Some(Rect::new(px + 11, cy, 4, 1));
                 if show_vol {
-                    regions.ctrl_mute = Some(Rect::new(sx + 21, cy, 17, 1));
+                    regions.ctrl_mute = Some(Rect::new(px + 18, cy, 18, 1));
                 }
             } else if padded.height >= 2 {
                 regions.home_deck = Some(padded);
@@ -639,13 +643,27 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
             }
         }
 
-        // Slim seek bar inside the 4-row bottom footer on non-Home pages.
+        // Slim seek bar + clickable play mode badge + volume inside the 4-row bottom footer on non-Home pages.
         let ft_inner = Block::default().borders(Borders::ALL).inner(transport);
         if ft_inner.height >= 2 && ft_inner.width > 20 {
+            let mode_str = format!("[{}]", play_mode_badge(app.playback.play_mode));
+            let mode_w = Line::from(mode_str.as_str()).width() as u16;
+            let vol_str = format!(
+                "{} {:>3}%",
+                if app.is_muted() { "🔇" } else { "🔊" },
+                (app.playback.volume * 100.0).round() as u32
+            );
+            let vol_w = Line::from(vol_str.as_str()).width() as u16;
+            let right_w = 6 + 2 + mode_w + 2 + vol_w; // "-00:00" + "  " + mode + "  " + vol
             let sx = ft_inner.x + 1 + 6;
-            let sw = ft_inner.width.saturating_sub(2 + 13 + 12);
+            let sw = ft_inner.width.saturating_sub(2 + 6 + 1 + right_w);
             if sw >= 6 {
                 regions.seek_bar = Some(Rect::new(sx, ft_inner.y, sw, 1));
+                let rx = sx + sw + 1;
+                let mode_x = rx + 6 + 2;
+                let vol_x = mode_x + mode_w + 2;
+                regions.ctrl_mode = Some(Rect::new(mode_x, ft_inner.y, mode_w, 1));
+                regions.ctrl_mute = Some(Rect::new(vol_x, ft_inner.y, vol_w, 1));
             }
         }
     }
@@ -2176,14 +2194,19 @@ fn render_home_dashboard(
             }
 
             let cy = padded.y + padded.height - 1;
-            let mode_icon = play_mode_icon(app.playback.play_mode);
+            let mode_badge = play_mode_badge(app.playback.play_mode);
             let play_icon = match app.playback.status {
                 PlaybackStatus::Playing => " Ⅱ ",
                 _ => " ▶ ",
             };
-            let show_vol = padded.width >= 40;
+            let show_vol = padded.width >= 48;
             let mut spans = vec![
-                Span::styled(format!(" {mode_icon} "), Style::default().fg(colors.accent)),
+                Span::styled(
+                    format!(" {mode_badge} "),
+                    Style::default()
+                        .fg(colors.accent)
+                        .add_modifier(Modifier::BOLD),
+                ),
                 Span::raw(" "),
                 Span::styled(" |◀ ", Style::default().fg(colors.text_secondary)),
                 Span::raw(" "),
@@ -4138,8 +4161,17 @@ fn play_mode_icon(mode: PlayMode) -> &'static str {
     match mode {
         PlayMode::Sequential => "→",
         PlayMode::LoopAll => "↻",
-        PlayMode::LoopOne => "↻¹",
+        PlayMode::LoopOne => "↻1",
         PlayMode::Shuffle => "⇄",
+    }
+}
+
+fn play_mode_badge(mode: PlayMode) -> &'static str {
+    match mode {
+        PlayMode::Sequential => "→ 顺序",
+        PlayMode::LoopAll => "↻ 循环",
+        PlayMode::LoopOne => "↻1 单曲",
+        PlayMode::Shuffle => "⇄ 随机",
     }
 }
 
@@ -4278,18 +4310,27 @@ fn render_prototype_footer(
             );
             render_seek_bar(frame.buffer_mut(), sb, pos, dur, colors);
             let rx = sb.x + sb.width + 1;
-            let right_text = format!(
-                "{}  {} {}%",
-                remain,
+            let mode_badge = format!("[{}]", play_mode_badge(app.playback.play_mode));
+            let vol_text = format!(
+                "{} {:>3}%",
                 if app.is_muted() { "🔇" } else { "🔊" },
                 (app.playback.volume * 100.0).round() as u32
             );
             if rx < padded.x + padded.width {
+                let right_line = Line::from(vec![
+                    Span::styled(remain, Style::default().fg(colors.text_muted)),
+                    Span::raw("  "),
+                    Span::styled(
+                        mode_badge,
+                        Style::default()
+                            .fg(colors.accent)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::raw("  "),
+                    Span::styled(vol_text, Style::default().fg(colors.text_muted)),
+                ]);
                 frame.render_widget(
-                    Paragraph::new(Span::styled(
-                        right_text,
-                        Style::default().fg(colors.text_muted),
-                    )),
+                    Paragraph::new(right_line),
                     Rect::new(rx, padded.y, (padded.x + padded.width).saturating_sub(rx), 1),
                 );
             }
