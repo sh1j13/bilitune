@@ -74,7 +74,7 @@ impl Default for AppConfig {
             ],
             preferred_quality: AudioQuality::K192,
             default_play_mode: PlayMode::Sequential,
-            deck_style: DeckStyle::Vinyl,
+            deck_style: DeckStyle::BiliTv,
             default_visualizer: VisualizerMode::SpectrumBars,
             visualizer_fps: 30,
             show_mini_visualizer: true,

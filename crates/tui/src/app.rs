@@ -318,7 +318,9 @@ impl SettingsField {
     pub fn description(self) -> &'static str {
         match self {
             SettingsField::Theme => "切换全局配色方案（快捷键 c）",
-            SettingsField::DeckStyle => "切换首页 16-bit 像素唱机：黑胶唱片 / 复古磁带 / 镭射 CD（快捷键 V）",
+            SettingsField::DeckStyle => {
+                "切换首页 16-bit 像素唱机：小电视 / 糖豆人 / 黑胶 / 磁带 / CD（快捷键 V）"
+            }
             SettingsField::DefaultVisualizer => "",
             SettingsField::VisualizerFps => "",
             SettingsField::ShowMiniVisualizer => "",
@@ -4656,7 +4658,7 @@ mod tests {
     #[test]
     fn pixel_deck_cycles_with_v_and_spins_only_when_playing() {
         let mut app = App::new(AppConfig::default());
-        assert_eq!(app.deck_style, DeckStyle::Vinyl);
+        assert_eq!(app.deck_style, DeckStyle::BiliTv);
         assert_eq!(app.deck_step, 0);
 
         // Paused / Idle: tick must NOT advance deck_step.
@@ -4683,13 +4685,25 @@ mod tests {
         }
         assert_eq!(app.deck_step, 2);
 
-        // V / v cycles Vinyl -> Cassette -> Cd -> Vinyl and persists config.
+        // V / v cycles BiliTv -> FallGuy -> Vinyl -> Cassette -> Cd -> BiliTv and persists config.
+        assert!(matches!(
+            app.handle_key(KeyEvent::new(KeyCode::Char('V'), KeyModifiers::SHIFT)),
+            Action::UpdateConfig(_)
+        ));
+        assert_eq!(app.deck_style, DeckStyle::FallGuy);
+        assert_eq!(app.config.deck_style, DeckStyle::FallGuy);
+
+        assert!(matches!(
+            app.handle_key(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE)),
+            Action::UpdateConfig(_)
+        ));
+        assert_eq!(app.deck_style, DeckStyle::Vinyl);
+
         assert!(matches!(
             app.handle_key(KeyEvent::new(KeyCode::Char('V'), KeyModifiers::SHIFT)),
             Action::UpdateConfig(_)
         ));
         assert_eq!(app.deck_style, DeckStyle::Cassette);
-        assert_eq!(app.config.deck_style, DeckStyle::Cassette);
 
         assert!(matches!(
             app.handle_key(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE)),
@@ -4701,7 +4715,7 @@ mod tests {
             app.handle_key(KeyEvent::new(KeyCode::Char('V'), KeyModifiers::SHIFT)),
             Action::UpdateConfig(_)
         ));
-        assert_eq!(app.deck_style, DeckStyle::Vinyl);
+        assert_eq!(app.deck_style, DeckStyle::BiliTv);
     }
 
     #[test]

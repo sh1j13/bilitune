@@ -757,6 +757,369 @@ fn render_cd(cv: &mut LogicalCanvas, p: &PixelPalette, step: u32, playing: bool)
     }
 }
 
+/// Draw a filled pixel ellipse with optional 1px outline.
+fn draw_filled_ellipse(
+    cv: &mut LogicalCanvas,
+    cx: i32,
+    cy: i32,
+    rx: f32,
+    ry: f32,
+    fill: Rgb,
+    outline: Option<Rgb>,
+) {
+    let x0 = cx - rx.ceil() as i32 - 2;
+    let x1 = cx + rx.ceil() as i32 + 2;
+    let y0 = cy - ry.ceil() as i32 - 2;
+    let y1 = cy + ry.ceil() as i32 + 2;
+    for py in y0..=y1 {
+        for px in x0..=x1 {
+            let nx = (px - cx) as f32 / rx;
+            let ny = (py - cy) as f32 / ry;
+            let d = nx * nx + ny * ny;
+            if d <= 1.0 {
+                cv.pset(px, py, fill);
+            } else if let Some(out) = outline {
+                let onx = (px - cx) as f32 / (rx + 1.5);
+                let ony = (py - cy) as f32 / (ry + 1.5);
+                if onx * onx + ony * ony <= 1.0 {
+                    cv.pset(px, py, out);
+                }
+            }
+        }
+    }
+}
+
+/// Classic Bilibili 16-bit Pixel Little TV (`小电视`):
+/// Iconic Bilibili pink shell, V-shaped antennas, crisp cream CRT screen with `( ´ ω ` )` face,
+/// blush cheeks, and stubby feet. Shivers/bounces rhythmically with beat motion lines when playing,
+/// and stays completely still when paused.
+fn render_bili_tv(cv: &mut LogicalCanvas, p: &PixelPalette, step: u32, playing: bool) {
+    // Classic Bilibili pink palette harmonized with dark outline.
+    let shell_hi: Rgb = [255, 174, 200];
+    let shell_main: Rgb = [251, 114, 153];
+    let shell_lo: Rgb = [194, 58, 102];
+    let screen_bg: Rgb = [248, 250, 255];
+    let screen_shade: Rgb = [226, 232, 244];
+    let screen_glare: Rgb = [255, 255, 255];
+    let face_ink: Rgb = [28, 28, 38];
+    let blush: Rgb = [255, 146, 178];
+    let antenna_tip: Rgb = [255, 214, 112];
+
+    // 8-frame lively shiver/bounce when playing; zero offset when paused.
+    let (dx, dy, ant_tilt, squash): (i32, i32, i32, i32) = if playing {
+        match step % 8 {
+            0 => (-3, -2, 2, 0),
+            1 => (3, 0, -2, 1),
+            2 => (-2, -3, 1, 0),
+            3 => (2, 1, -1, 1),
+            4 => (-3, -1, 2, 0),
+            5 => (3, -2, -2, 0),
+            6 => (-2, 1, 1, 1),
+            _ => (2, -1, -1, 0),
+        }
+    } else {
+        (0, 0, 0, 0)
+    };
+
+    // Soft ground shadow directly beneath the TV (shrinks slightly when bouncing up).
+    let shadow_rx = (44 - dy.min(0).abs() * 2) as f32;
+    draw_filled_ellipse(cv, 96, 100, shadow_rx, 5.0, p.well, None);
+
+    let bw = 96;
+    let bh = 62 - squash * 2;
+    let bx = (LOGICAL_W as i32 - bw) / 2 + dx;
+    let by = 29 + dy + squash * 2;
+
+    // Two stubby TV feet anchored beneath the shell.
+    let foot_y = by + bh - 1;
+    cv.draw_bevel_box(
+        (bx + 16, foot_y, 14, 8),
+        (shell_lo, shell_main, p.outline, p.outline),
+    );
+    cv.draw_bevel_box(
+        (bx + bw - 30, foot_y, 14, 8),
+        (shell_lo, shell_main, p.outline, p.outline),
+    );
+
+    // V-shaped antennas sprouting from the top center of the TV.
+    let ant_base_l = (bx + bw / 2 - 7, by + 1);
+    let ant_tip_l = (bx + bw / 2 - 26 + ant_tilt, by - 16 - (ant_tilt.abs() / 2));
+    let ant_base_r = (bx + bw / 2 + 7, by + 1);
+    let ant_tip_r = (bx + bw / 2 + 26 + ant_tilt, by - 16 - (ant_tilt.abs() / 2));
+
+    // Dark outline behind antennas, then pink core + golden tips.
+    cv.draw_line(ant_base_l.0, ant_base_l.1, ant_tip_l.0, ant_tip_l.1, p.outline, 5);
+    cv.draw_line(ant_base_l.0, ant_base_l.1, ant_tip_l.0, ant_tip_l.1, shell_main, 3);
+    cv.draw_line(ant_base_r.0, ant_base_r.1, ant_tip_r.0, ant_tip_r.1, p.outline, 5);
+    cv.draw_line(ant_base_r.0, ant_base_r.1, ant_tip_r.0, ant_tip_r.1, shell_main, 3);
+    draw_filled_ellipse(cv, ant_tip_l.0, ant_tip_l.1, 3.0, 3.0, antenna_tip, Some(p.outline));
+    draw_filled_ellipse(cv, ant_tip_r.0, ant_tip_r.1, 3.0, 3.0, antenna_tip, Some(p.outline));
+
+    // Main TV body with chunky 16-bit bevel + 2px outer dark outline.
+    cv.fill_rect(bx - 1, by, bw + 2, bh, p.outline);
+    cv.fill_rect(bx, by - 1, bw, bh + 2, p.outline);
+    cv.draw_bevel_box((bx, by, bw, bh), (shell_main, shell_hi, shell_lo, p.outline));
+    // Extra highlight stripe along top bezel.
+    cv.fill_rect(bx + 6, by + 2, bw - 12, 2, shell_hi);
+
+    // Inner recessed CRT screen bezel + bright screen.
+    let (sx, sy, sw, sh) = (bx + 9, by + 8, bw - 18, bh - 16);
+    cv.draw_bevel_box(
+        (sx, sy, sw, sh),
+        (screen_bg, screen_shade, screen_shade, p.outline),
+    );
+    // Subtle pixel scanline tint on alternate rows + top-left CRT glass sheen.
+    for row in (sy + 3)..(sy + sh - 3) {
+        if (row - sy) % 4 == 0 {
+            for col in (sx + 3)..(sx + sw - 3) {
+                cv.pset(col, row, screen_shade);
+            }
+        }
+    }
+    cv.fill_rect(sx + 4, sy + 3, 14, 2, screen_glare);
+    cv.fill_rect(sx + 4, sy + 5, 6, 2, screen_glare);
+
+    // Iconic Bilibili `( ´ ω ` )` face centered on the CRT screen.
+    let fcx = sx + sw / 2;
+    let fcy = sy + sh / 2 + if playing { (step % 2) as i32 - 1 } else { 0 };
+
+    // Left slanted eye `/` and right slanted eye `\` (matching the classic Bilibili pixel TV).
+    cv.draw_line(fcx - 22, fcy - 4, fcx - 11, fcy - 10, face_ink, 3);
+    cv.draw_line(fcx + 11, fcy - 10, fcx + 22, fcy - 4, face_ink, 3);
+
+    // Cute pixel `ω` mouth in the center.
+    // Left U-curve of ω
+    cv.draw_line(fcx - 11, fcy + 2, fcx - 9, fcy + 9, face_ink, 3);
+    cv.draw_line(fcx - 9, fcy + 9, fcx - 3, fcy + 9, face_ink, 3);
+    cv.draw_line(fcx - 3, fcy + 9, fcx, fcy + 3, face_ink, 3);
+    // Right U-curve of ω
+    cv.draw_line(fcx, fcy + 3, fcx + 3, fcy + 9, face_ink, 3);
+    cv.draw_line(fcx + 3, fcy + 9, fcx + 9, fcy + 9, face_ink, 3);
+    cv.draw_line(fcx + 9, fcy + 9, fcx + 11, fcy + 2, face_ink, 3);
+
+    // Rosy pixel blush cheeks.
+    cv.fill_rect(fcx - 27, fcy + 1, 7, 3, blush);
+    cv.fill_rect(fcx + 21, fcy + 1, 7, 3, blush);
+
+    // Power LED dot on bottom-right TV bezel.
+    let led_col = if playing && (step % 4) < 3 {
+        p.led_on
+    } else {
+        p.led_off
+    };
+    cv.fill_rect(bx + bw - 14, by + bh - 6, 4, 3, p.outline);
+    cv.fill_rect(bx + bw - 13, by + bh - 5, 2, 1, led_col);
+
+    // Shiver/vibe motion arcs `((` and `))` outside the TV when playing!
+    if playing {
+        let pulse = (step % 2) as i32;
+        let lx = bx - 8 - pulse * 2;
+        let rx = bx + bw + 6 + pulse * 2;
+        let vy = by + 16;
+        // Left shake marks
+        cv.draw_line(lx, vy, lx - 2, vy + 7, p.accent_hi, 2);
+        cv.draw_line(lx - 2, vy + 7, lx, vy + 14, p.accent_hi, 2);
+        // Right shake marks
+        cv.draw_line(rx, vy, rx + 2, vy + 7, p.accent_hi, 2);
+        cv.draw_line(rx + 2, vy + 7, rx, vy + 14, p.accent_hi, 2);
+    }
+}
+
+/// 16-bit Pixel Fall Guy (`糖豆人`):
+/// Cheerful jelly-bean character on a scrolling pastel game track.
+/// Runs, hops, waves arms, and kicks dust puffs like a platformer game when playing;
+/// stands calmly on the stage when paused.
+fn render_fall_guy(cv: &mut LogicalCanvas, p: &PixelPalette, step: u32, playing: bool) {
+    // Vibrant Fall Guys coral-pink bean palette + golden crown + pastel game tiles.
+    let bean_hi: Rgb = [255, 172, 204];
+    let bean_main: Rgb = [255, 92, 148];
+    let bean_lo: Rgb = [196, 48, 102];
+    let face_bg: Rgb = [250, 248, 252];
+    let face_rim: Rgb = [212, 208, 220];
+    let eye_col: Rgb = [24, 24, 34];
+    let crown_hi: Rgb = [255, 240, 148];
+    let crown_main: Rgb = [255, 196, 54];
+    let crown_lo: Rgb = [198, 132, 24];
+    let tile_a: Rgb = [72, 198, 232];
+    let tile_b: Rgb = [132, 114, 244];
+    let tile_top: Rgb = [174, 236, 255];
+
+    // 1. Mini Fall Guys game track floor at the bottom (scrolls left when playing!).
+    let floor_y = 92;
+    let floor_h = 12;
+    let floor_x = 18;
+    let floor_w = LOGICAL_W as i32 - 36;
+    cv.fill_rect(floor_x - 1, floor_y - 1, floor_w + 2, floor_h + 2, p.outline);
+    let scroll = if playing { (step as i32 * 4) % 24 } else { 0 };
+    for px in floor_x..(floor_x + floor_w) {
+        let tile_idx = ((px - floor_x + scroll) / 12) & 1;
+        let base_col = if tile_idx == 0 { tile_a } else { tile_b };
+        for py in floor_y..(floor_y + floor_h) {
+            let col = if py <= floor_y + 1 {
+                tile_top
+            } else if py >= floor_y + floor_h - 2 {
+                p.chassis_lo
+            } else {
+                dither_pick(px, py, base_col, p.chassis, 1)
+            };
+            cv.pset(px, py, col);
+        }
+    }
+
+    // 8-frame game run/dance kinematics when playing; still idle pose when paused.
+    let phase = if playing { step % 8 } else { 0 };
+    let (hop_y, lean_x, l_arm_dy, r_arm_dy, l_leg_dx, l_leg_dy, r_leg_dx, r_leg_dy): (
+        i32,
+        i32,
+        i32,
+        i32,
+        i32,
+        i32,
+        i32,
+        i32,
+    ) = if playing {
+        match phase {
+            0 => (-4, 0, -10, 6, -8, -4, 8, 1),
+            1 => (-7, 1, -13, 8, -10, -6, 10, -2),
+            2 => (-4, 1, -6, 4, -5, -2, 5, 1),
+            3 => (0, 0, 2, -2, 0, 1, 0, 1),
+            4 => (-4, 0, 6, -10, 8, 1, -8, -4),
+            5 => (-7, -1, 8, -13, 10, -2, -10, -6),
+            6 => (-4, -1, 4, -6, 5, 1, -5, -2),
+            _ => (0, 0, -2, 2, 0, 1, 0, 1),
+        }
+    } else {
+        (0, 0, 4, 4, -7, 0, 7, 0)
+    };
+
+    let cx = LOGICAL_W as i32 / 2 + lean_x;
+    let body_cy = 58 + hop_y;
+
+    // Ground shadow on the track (shrinks as the bean jumps higher).
+    let shadow_rx = (22 - hop_y.abs()).max(12) as f32;
+    draw_filled_ellipse(cv, cx, floor_y + 3, shadow_rx, 3.5, p.well, None);
+
+    // Running pixel dust puffs behind the feet when playing!
+    if playing && matches!(phase, 1 | 2 | 5 | 6) {
+        let puff_x = cx - 28 - (phase as i32 % 3) * 4;
+        let puff_y = floor_y - 3 - (phase as i32 % 2) * 2;
+        draw_filled_ellipse(cv, puff_x, puff_y, 5.0, 4.0, p.paper, Some(p.outline));
+        draw_filled_ellipse(cv, puff_x - 7, puff_y + 2, 3.0, 2.5, p.paper_lo, Some(p.outline));
+    }
+
+    // 2. Stubby animated legs/feet.
+    let leg_base_y = body_cy + 25;
+    let l_foot = (cx + l_leg_dx - 2, (leg_base_y + l_leg_dy).min(floor_y));
+    let r_foot = (cx + r_leg_dx + 2, (leg_base_y + r_leg_dy).min(floor_y));
+    draw_filled_ellipse(cv, l_foot.0, l_foot.1, 6.5, 5.5, bean_lo, Some(p.outline));
+    draw_filled_ellipse(cv, r_foot.0, r_foot.1, 6.5, 5.5, bean_main, Some(p.outline));
+
+    // 3. Stubby animated arms (waving happily!).
+    let shoulder_y = body_cy + 2;
+    let l_hand = (cx - 25, shoulder_y + l_arm_dy);
+    let r_hand = (cx + 25, shoulder_y + r_arm_dy);
+    cv.draw_line(cx - 17, shoulder_y, l_hand.0, l_hand.1, p.outline, 9);
+    cv.draw_line(cx - 17, shoulder_y, l_hand.0, l_hand.1, bean_main, 6);
+    draw_filled_ellipse(cv, l_hand.0, l_hand.1, 4.5, 4.5, bean_hi, Some(p.outline));
+
+    cv.draw_line(cx + 17, shoulder_y, r_hand.0, r_hand.1, p.outline, 9);
+    cv.draw_line(cx + 17, shoulder_y, r_hand.0, r_hand.1, bean_main, 6);
+    draw_filled_ellipse(cv, r_hand.0, r_hand.1, 4.5, 4.5, bean_hi, Some(p.outline));
+
+    // 4. Classic chubby jelly-bean torso (slightly wider at bottom, rounded at top).
+    let rx_top = 18.0f32;
+    let rx_bot = 21.0f32;
+    let ry = 27.0f32;
+    for py in (body_cy - 30)..=(body_cy + 30) {
+        for px in (cx - 24)..=(cx + 24) {
+            let ny = (py - body_cy) as f32 / ry;
+            let t = ((ny + 1.0) * 0.5).clamp(0.0, 1.0);
+            let rx = rx_top + (rx_bot - rx_top) * t;
+            let nx = (px - cx) as f32 / rx;
+            let d = nx * nx + ny * ny;
+            if d <= 1.0 {
+                // Cel-shaded 16-bit jelly-bean lighting (bright top-left, deep bottom-right).
+                let col = if nx < -0.25 && ny < -0.15 {
+                    bean_hi
+                } else if ny > 0.45 || nx > 0.55 {
+                    dither_pick(px, py, bean_main, bean_lo, 2)
+                } else {
+                    bean_main
+                };
+                cv.pset(px, py, col);
+            } else {
+                let onx = (px - cx) as f32 / (rx + 2.0);
+                let ony = (py - body_cy) as f32 / (ry + 2.0);
+                if onx * onx + ony * ony <= 1.0 {
+                    cv.pset(px, py, p.outline);
+                }
+            }
+        }
+    }
+
+    // Little sporty cyan belt/stripe around the belly.
+    for px in (cx - 19)..=(cx + 19) {
+        let nx = (px - cx) as f32 / 20.5;
+        if nx * nx < 0.88 {
+            cv.pset(px, body_cy + 14, tile_top);
+            cv.pset(px, body_cy + 15, tile_a);
+            cv.pset(px, body_cy + 16, tile_a);
+        }
+    }
+
+    // 5. Classic white Fall Guys faceplate + cute blinking pill eyes.
+    let face_cy = body_cy - 6;
+    draw_filled_ellipse(cv, cx, face_cy, 12.5, 9.5, face_rim, Some(p.outline));
+    draw_filled_ellipse(cv, cx, face_cy - 1, 11.0, 8.0, face_bg, None);
+
+    let blinking = playing && (step % 16) == 15;
+    if blinking {
+        // Happy closed blink `-  -`
+        cv.fill_rect(cx - 7, face_cy - 1, 4, 2, eye_col);
+        cv.fill_rect(cx + 3, face_cy - 1, 4, 2, eye_col);
+    } else {
+        // Two cute vertical pill eyes with 1px white sparkle!
+        cv.fill_rect(cx - 6, face_cy - 5, 3, 7, eye_col);
+        cv.pset(cx - 5, face_cy - 4, screen_sparkle());
+        cv.fill_rect(cx + 3, face_cy - 5, 3, 7, eye_col);
+        cv.pset(cx + 4, face_cy - 4, screen_sparkle());
+    }
+
+    // 6. Cute little golden Fall Guys victory crown on top of the head!
+    let crown_y = body_cy - 33;
+    cv.fill_rect(cx - 9, crown_y + 1, 18, 7, p.outline);
+    cv.fill_rect(cx - 8, crown_y + 2, 16, 5, crown_main);
+    cv.fill_rect(cx - 8, crown_y + 5, 16, 2, crown_lo);
+    // Three crown peaks
+    for peak_x in [cx - 7, cx, cx + 7] {
+        cv.fill_rect(peak_x - 2, crown_y - 3, 5, 5, p.outline);
+        cv.fill_rect(peak_x - 1, crown_y - 2, 3, 4, crown_hi);
+    }
+    // Center gem
+    cv.fill_rect(cx - 1, crown_y + 3, 2, 2, tile_a);
+
+    // 7. Tiny celebratory pixel stars when playing!
+    if playing {
+        let s1_y = 22 + ((step % 4) as i32);
+        let s2_y = 28 - ((step % 4) as i32);
+        draw_pixel_star(cv, 36, s1_y, p.warm);
+        draw_pixel_star(cv, LOGICAL_W as i32 - 36, s2_y, tile_top);
+    }
+}
+
+#[inline]
+fn screen_sparkle() -> Rgb {
+    [255, 255, 255]
+}
+
+fn draw_pixel_star(cv: &mut LogicalCanvas, cx: i32, cy: i32, col: Rgb) {
+    cv.pset(cx, cy, col);
+    cv.pset(cx - 1, cy, col);
+    cv.pset(cx + 1, cy, col);
+    cv.pset(cx, cy - 1, col);
+    cv.pset(cx, cy + 1, col);
+}
+
 /// Render the `192 × 112` logical 16-bit pixel-art deck canvas for `style`, `theme`, `step`, and `playing`.
 pub fn render_pixel_deck_canvas(
     style: DeckStyle,
@@ -768,6 +1131,8 @@ pub fn render_pixel_deck_canvas(
     let mut cv = LogicalCanvas::new(p.bg);
 
     match style {
+        DeckStyle::BiliTv => render_bili_tv(&mut cv, &p, step, playing),
+        DeckStyle::FallGuy => render_fall_guy(&mut cv, &p, step, playing),
         DeckStyle::Vinyl => render_vinyl(&mut cv, &p, step, playing),
         DeckStyle::Cassette => render_cassette(&mut cv, &p, step, playing),
         DeckStyle::Cd => render_cd(&mut cv, &p, step, playing),

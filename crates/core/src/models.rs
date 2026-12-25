@@ -146,24 +146,36 @@ pub enum VisualizerMode {
 #[serde(rename_all = "snake_case")]
 pub enum DeckStyle {
     #[default]
+    BiliTv,
+    FallGuy,
     Vinyl,
     Cassette,
     Cd,
 }
 
 impl DeckStyle {
-    pub const ALL: [DeckStyle; 3] = [DeckStyle::Vinyl, DeckStyle::Cassette, DeckStyle::Cd];
+    pub const ALL: [DeckStyle; 5] = [
+        DeckStyle::BiliTv,
+        DeckStyle::FallGuy,
+        DeckStyle::Vinyl,
+        DeckStyle::Cassette,
+        DeckStyle::Cd,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
-            DeckStyle::Vinyl => "黑胶唱片",
-            DeckStyle::Cassette => "复古磁带",
-            DeckStyle::Cd => "镭射 CD",
+            DeckStyle::BiliTv => "小电视",
+            DeckStyle::FallGuy => "糖豆人",
+            DeckStyle::Vinyl => "黑胶",
+            DeckStyle::Cassette => "磁带",
+            DeckStyle::Cd => "CD",
         }
     }
 
     pub fn icon(self) -> &'static str {
         match self {
+            DeckStyle::BiliTv => "▣",
+            DeckStyle::FallGuy => "◈",
             DeckStyle::Vinyl => "◉",
             DeckStyle::Cassette => "⊡",
             DeckStyle::Cd => "◎",
@@ -172,15 +184,19 @@ impl DeckStyle {
 
     pub fn next(self) -> Self {
         match self {
+            DeckStyle::BiliTv => DeckStyle::FallGuy,
+            DeckStyle::FallGuy => DeckStyle::Vinyl,
             DeckStyle::Vinyl => DeckStyle::Cassette,
             DeckStyle::Cassette => DeckStyle::Cd,
-            DeckStyle::Cd => DeckStyle::Vinyl,
+            DeckStyle::Cd => DeckStyle::BiliTv,
         }
     }
 
     pub fn prev(self) -> Self {
         match self {
-            DeckStyle::Vinyl => DeckStyle::Cd,
+            DeckStyle::BiliTv => DeckStyle::Cd,
+            DeckStyle::FallGuy => DeckStyle::BiliTv,
+            DeckStyle::Vinyl => DeckStyle::FallGuy,
             DeckStyle::Cassette => DeckStyle::Vinyl,
             DeckStyle::Cd => DeckStyle::Cassette,
         }

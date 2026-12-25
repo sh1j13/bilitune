@@ -356,15 +356,23 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
                 regions.home_deck = Some(cchunks[1]);
 
                 let tab_row = cchunks[0];
+                let compact_tabs = tab_row.width < 52;
                 let tab_labels: Vec<String> = DeckStyle::ALL
                     .iter()
-                    .map(|s| format!(" {} {} ", s.icon(), s.label()))
+                    .map(|s| {
+                        if compact_tabs {
+                            format!(" {} ", s.label())
+                        } else {
+                            format!(" {} {} ", s.icon(), s.label())
+                        }
+                    })
                     .collect();
                 let widths: Vec<u16> = tab_labels
                     .iter()
                     .map(|l| Line::from(l.as_str()).width() as u16)
                     .collect();
-                let total_w: u16 = widths.iter().sum::<u16>() + 2;
+                let total_w: u16 =
+                    widths.iter().sum::<u16>() + widths.len().saturating_sub(1) as u16;
                 let mut tx = tab_row.x + tab_row.width.saturating_sub(total_w) / 2;
                 for (idx, &style) in DeckStyle::ALL.iter().enumerate() {
                     let w = widths[idx];
@@ -2115,9 +2123,10 @@ fn render_home_dashboard(
             inner
         };
 
-        // Top row: clickable 3-mode switcher pills [◉ 黑胶唱片] [⊡ 复古磁带] [◎ 镭射 CD]
+        // Top row: clickable 5-mode switcher pills [▣ 小电视] [◈ 糖豆人] [◉ 黑胶] [⊡ 磁带] [◎ CD]
         if padded.height >= 6 && padded.width >= 16 {
-            let mut pill_spans = Vec::with_capacity(6);
+            let compact_tabs = padded.width < 52;
+            let mut pill_spans = Vec::with_capacity(10);
             for (idx, &style) in DeckStyle::ALL.iter().enumerate() {
                 if idx > 0 {
                     pill_spans.push(Span::raw(" "));
@@ -2131,10 +2140,12 @@ fn render_home_dashboard(
                 } else {
                     Style::default().fg(colors.text_muted)
                 };
-                pill_spans.push(Span::styled(
-                    format!(" {} {} ", style.icon(), style.label()),
-                    st,
-                ));
+                let label = if compact_tabs {
+                    format!(" {} ", style.label())
+                } else {
+                    format!(" {} {} ", style.icon(), style.label())
+                };
+                pill_spans.push(Span::styled(label, st));
             }
             frame.render_widget(
                 Paragraph::new(Line::from(pill_spans)).alignment(Alignment::Center),
@@ -5485,9 +5496,11 @@ mod tests {
         assert!(compact.contains("[6设置]"));
         assert!(compact.contains("正在播放"));
         assert!(compact.contains("像素唱机"));
-        assert!(compact.contains("黑胶唱片"));
-        assert!(compact.contains("复古磁带"));
-        assert!(compact.contains("镭射CD"));
+        assert!(compact.contains("小电视"));
+        assert!(compact.contains("糖豆人"));
+        assert!(compact.contains("黑胶"));
+        assert!(compact.contains("磁带"));
+        assert!(compact.contains("CD"));
         assert!(compact.contains("歌词"));
     }
 
