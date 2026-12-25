@@ -3530,30 +3530,173 @@ fn render_search_view(
             );
             return;
         }
-        let tracks: Vec<Track> = matches
+        if let Some(hdr) = regions.table_header {
+            let left_text = format!(" 我的歌单  共 {} 首", matches.len());
+            let right_text = "时长 ";
+            let w = hdr.width as usize;
+            let gap = w.saturating_sub(
+                Line::from(left_text.as_str()).width() + Line::from(right_text).width(),
+            );
+            frame.render_widget(
+                Paragraph::new(Line::from(vec![
+                    Span::styled(
+                        left_text,
+                        Style::default()
+                            .fg(colors.text_secondary)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::raw(" ".repeat(gap)),
+                    Span::styled(right_text, Style::default().fg(colors.text_muted)),
+                ])),
+                hdr,
+            );
+        }
+
+        let stride = regions.list_item_height.max(1) as usize;
+        let vis_items = (regions.main_list.height as usize / stride).max(1);
+        let w = regions.main_list.width as usize;
+        let active_pl_name = app.playlist_active.as_ref().map(|p| p.name.as_str());
+        let div_fg = if colors.native_ansi {
+            colors.border
+        } else {
+            lerp_color(colors.surface, colors.border, 0.45)
+        };
+        let items: Vec<ListItem<'_>> = matches
             .iter()
-            .map(|(t, src)| {
-                let mut cloned = t.clone();
-                cloned.title = format!("[{src}] {}", t.title);
-                cloned
+            .skip(regions.list_scroll_offset)
+            .take(vis_items)
+            .enumerate()
+            .map(|(visible_i, (track, src))| {
+                let idx = regions.list_scroll_offset + visible_i;
+                let is_sel = idx == app.search_local_selected;
+                let is_playing = app
+                    .playback
+                    .current_track
+                    .as_ref()
+                    .is_some_and(|t| t.id == track.id);
+                let is_liked = app.liked_keys.contains(&track.id);
+                let bg_style = if is_sel {
+                    Style::default().bg(colors.active_bg)
+                } else {
+                    Style::default()
+                };
+                let bar_span = if is_sel {
+                    Span::styled(
+                        "▌ ",
+                        bg_style.fg(colors.accent).add_modifier(Modifier::BOLD),
+                    )
+                } else {
+                    Span::styled("  ", bg_style)
+                };
+                let (src_icon, src_label, src_color) = match *src {
+                    "我喜欢的" => ("♥ ", "我喜欢的", colors.error),
+                    "本地歌单" => ("▤ ", active_pl_name.unwrap_or("本地歌单"), colors.warning),
+                    "最近播放" => ("◷ ", "最近播放", colors.accent_alt),
+                    _ => ("▶ ", *src, colors.success),
+                };
+                let badge_text = format!("[{src_label}] ");
+                let badge_style = bg_style.fg(src_color).add_modifier(Modifier::BOLD);
+                let idx_str = if is_playing {
+                    "♪  ".to_string()
+                } else {
+                    format!("{:02} ", idx + 1)
+                };
+                let idx_style = if is_playing || is_sel {
+                    bg_style.fg(colors.accent).add_modifier(Modifier::BOLD)
+                } else {
+                    bg_style.fg(colors.text_muted)
+                };
+                let right_text = format!(" {} ", format_secs(track.duration_secs));
+                let right_w = Line::from(right_text.as_str()).width();
+                let right_style = bg_style.fg(if is_sel {
+                    colors.text_secondary
+                } else {
+                    colors.text_muted
+                });
+                let title_style = if is_playing {
+                    bg_style.fg(colors.accent).add_modifier(Modifier::BOLD)
+                } else if is_sel {
+                    bg_style.fg(colors.active_fg).add_modifier(Modifier::BOLD)
+                } else {
+                    bg_style.fg(colors.text)
+                };
+                let tag_style = bg_style.fg(if is_sel {
+                    colors.text_secondary
+                } else {
+                    colors.text_muted
+                });
+                let heart_style = bg_style.fg(colors.accent);
+
+                let prefix_w = 2
+                    + Line::from(idx_str.as_str()).width()
+                    + Line::from(src_icon).width()
+                    + Line::from(badge_text.as_str()).width();
+                let title_w = w.saturating_sub(prefix_w + right_w);
+                let mut row0_spans = vec![
+                    bar_span.clone(),
+                    Span::styled(idx_str, idx_style),
+                    Span::styled(src_icon, badge_style),
+                    Span::styled(badge_text, badge_style),
+                ];
+                row0_spans.extend(build_aligned_title_spans(
+                    track,
+                    is_liked,
+                    false,
+                    title_w,
+                    title_style,
+                    tag_style,
+                    heart_style,
+                ));
+                row0_spans.push(Span::styled(right_text, right_style));
+
+                if stride <= 1 {
+                    return ListItem::new(Line::from(row0_spans)).style(bg_style);
+                }
+
+                let mut meta_parts = Vec::with_capacity(3);
+                if !track.artist.name.trim().is_empty() {
+                    meta_parts.push(track.artist.name.clone());
+                }
+                if !track.id.bvid.trim().is_empty() {
+                    meta_parts.push(track.id.bvid.clone());
+                }
+                if is_liked {
+                    meta_parts.push("♥ 已收藏".to_string());
+                }
+                let subtitle = meta_parts.join("  ·  ");
+                let indent_w = 3usize;
+                let sub_budget = w.saturating_sub(2 + indent_w + 1);
+                let sub_trunc = truncate_to_width(&subtitle, sub_budget);
+                let sub_w = Line::from(sub_trunc.as_str()).width();
+                let sub_pad = w.saturating_sub(2 + indent_w + sub_w);
+                let sub_style = bg_style.fg(if is_sel {
+                    colors.text_secondary
+                } else {
+                    colors.text_muted
+                });
+                let row1 = Line::from(vec![
+                    bar_span,
+                    Span::styled(" ".repeat(indent_w), bg_style),
+                    Span::styled(sub_trunc, sub_style),
+                    Span::styled(" ".repeat(sub_pad), bg_style),
+                ]);
+
+                let mut lines = vec![Line::from(row0_spans), row1];
+                if stride >= 3 {
+                    lines.push(Line::from(Span::styled(
+                        "─".repeat(w),
+                        Style::default().fg(div_fg),
+                    )));
+                }
+                ListItem::new(lines)
             })
             .collect();
-        render_track_table(
-            frame,
-            regions.table_header,
-            regions.main_list,
-            regions.list_scroll_offset,
-            &tracks,
-            Some(app.search_local_selected),
-            None,
-            app,
-            colors,
-        );
+        frame.render_widget(List::new(items), regions.main_list);
         if let Some(footer_area) = regions.list_footer {
             render_list_footer(
                 frame,
                 footer_area,
-                &format!("我的歌单共匹配 {} 首   [回车] 播放  [a] 入队", tracks.len()),
+                &format!("我的歌单共匹配 {} 首   [回车] 播放  [a] 入队", matches.len()),
                 colors,
             );
         }
