@@ -945,14 +945,33 @@ impl App {
     }
 
     pub fn apply_like_toggled(&mut self, track_id: TrackId, res: Result<bool, String>) {
+        let title_hint = self
+            .playback
+            .current_track
+            .as_ref()
+            .filter(|t| t.id == track_id)
+            .or_else(|| self.queue.iter().find(|t| t.id == track_id))
+            .or_else(|| self.liked_tracks.iter().find(|t| t.id == track_id))
+            .or_else(|| self.search_results.iter().find(|t| t.id == track_id))
+            .or_else(|| self.toplist_tracks.iter().find(|t| t.id == track_id))
+            .or_else(|| self.region_tracks.iter().find(|t| t.id == track_id))
+            .map(|t| t.title.clone());
         match res {
             Ok(liked) => {
                 if liked {
                     self.liked_keys.insert(track_id);
-                    self.set_toast("已加入我喜欢的", false);
+                    let msg = match title_hint {
+                        Some(title) => format!("已加入我喜欢的：{title}"),
+                        None => "已加入我喜欢的".into(),
+                    };
+                    self.set_toast(msg, false);
                 } else {
                     self.liked_keys.remove(&track_id);
-                    self.set_toast("已取消喜欢", false);
+                    let msg = match title_hint {
+                        Some(title) => format!("已取消喜欢：{title}"),
+                        None => "已取消喜欢".into(),
+                    };
+                    self.set_toast(msg, false);
                 }
             }
             Err(err) => self.set_toast(err, true),
@@ -2145,10 +2164,20 @@ impl App {
     }
 
     fn toggle_like_selected(&mut self) -> Action {
-        if let Some(track) = self.selected_track_for_action() {
+        let target = match self.view {
+            View::Discover | View::Lyrics | View::Settings | View::Account => self
+                .playback
+                .current_track
+                .clone()
+                .or_else(|| self.selected_track_for_action()),
+            View::Search | View::Queue | View::Library | View::Pages => self
+                .selected_track_for_action()
+                .or_else(|| self.playback.current_track.clone()),
+        };
+        if let Some(track) = target {
             Action::ToggleLike(track)
         } else {
-            self.set_toast("请先选中或播放一首歌曲", false);
+            self.set_toast("请先播放或选中一首歌曲", false);
             Action::None
         }
     }
@@ -3994,5 +4023,21 @@ mod tests {
             Action::UpdateConfig(_)
         ));
         assert_eq!(app.deck_style, DeckStyle::Vinyl);
+    }
+
+    #[test]
+    fn like_shortcut_on_home_prefers_currently_playing_track_over_list_cursor() {
+        let mut app = App::new(AppConfig::default());
+        let first_in_queue = sample_track("BV1row0", "1", "列表第一首");
+        let now_playing = sample_track("BV1now", "2", "正在播放的歌");
+        app.queue = vec![first_in_queue, now_playing.clone()];
+        app.queue_selected = 0;
+        app.playback.current_track = Some(now_playing.clone());
+        app.view = View::Discover;
+
+        assert_eq!(
+            app.handle_key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE)),
+            Action::ToggleLike(now_playing)
+        );
     }
 }
