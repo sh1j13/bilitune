@@ -673,14 +673,7 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
     // Compute list card stride, scroll offset, and display-row -> field map for Settings.
     regions.list_item_height = match app.view {
         View::Settings | View::Lyrics | View::Account => 1,
-        View::Discover => {
-            if regions.main_list.height >= 6 {
-                2
-            } else {
-                1
-            }
-        }
-        View::Search | View::Library | View::Queue | View::Pages => {
+        View::Discover | View::Search | View::Library | View::Queue | View::Pages => {
             if regions.main_list.height >= 6 {
                 3
             } else {
@@ -2090,7 +2083,7 @@ fn render_home_dashboard(
                             .is_some_and(|cur| cur.id == t.id);
                         let dur = format_secs(t.duration_secs);
                         let subtitle = if app.liked_keys.contains(&t.id) {
-                            format!("{}  ·  ♥", t.artist.name)
+                            format!("{}  ·  ♥ 已收藏", t.artist.name)
                         } else {
                             t.artist.name.clone()
                         };
@@ -2105,7 +2098,7 @@ fn render_home_dashboard(
                                 right_label: &dur,
                                 width: row_w,
                                 stride,
-                                dimmed_tags: false,
+                                dimmed_tags: true,
                             },
                             colors,
                         )
@@ -3919,15 +3912,28 @@ fn render_settings_view(
     colors: &ThemeColors,
 ) {
     if let Some(hdr) = regions.panel_header {
-        frame.render_widget(
-            Paragraph::new(Line::from(Span::styled(
-                " 偏好设置",
+        let left = " 偏好设置";
+        let right = "哔哩音乐 v0.1.0 ";
+        let w = hdr.width as usize;
+        let gap = w
+            .saturating_sub(Line::from(left).width())
+            .saturating_sub(Line::from(right).width());
+        let line = Line::from(vec![
+            Span::styled(
+                left,
                 Style::default()
                     .fg(colors.text)
                     .add_modifier(Modifier::BOLD),
-            ))),
-            hdr,
-        );
+            ),
+            Span::raw(" ".repeat(gap)),
+            Span::styled(
+                right,
+                Style::default()
+                    .fg(colors.accent_alt)
+                    .add_modifier(Modifier::BOLD),
+            ),
+        ]);
+        frame.render_widget(Paragraph::new(line), hdr);
     }
 
     let display_rows = build_settings_display_rows();
@@ -4367,16 +4373,14 @@ fn render_prototype_footer(
         }
     }
 
-    // Bottom row: [key badges]  ♫ Song · Artist  哔哩音乐 v0.1.0
+    // Bottom row: [key badges]  <gap>  [mini dancing EQ] Song · Artist
     let row_y = padded.y + padded.height - 1;
-    let ver = "哔哩音乐 v0.1.0";
-    let ver_w = Line::from(ver).width();
     let track_label = app
         .playback
         .current_track
         .as_ref()
-        .map(|t| format!("♫ {} · {}", t.title, t.artist.name))
-        .unwrap_or_else(|| "♫ 暂无播放曲目".into());
+        .map(|t| format!("{} · {}", t.title, t.artist.name))
+        .unwrap_or_else(|| "暂无播放曲目".into());
 
     let keys_hint = if app.view == View::Discover {
         "[空格]播放/暂停 [←/→]快进/退 [n/p]切歌 [/]搜索 [V]切唱机 [c]主题 [?]帮助"
@@ -4385,43 +4389,33 @@ fn render_prototype_footer(
     };
 
     let total_w = padded.width as usize;
-    let show_ver = total_w >= 86;
-    let show_track = total_w >= 64;
+    let show_track = total_w >= 56;
 
-    if show_ver && show_track {
-        let track_budget = (total_w / 3).clamp(16, 36);
+    if show_track {
+        let eq_spans = mini_eq_spans(app, colors);
+        let eq_w = eq_spans.len() + 1; // 4 bars + trailing space
+        let track_budget = (total_w / 2).clamp(18, 44);
         let track_trunc = truncate_to_width(&track_label, track_budget);
         let track_w = Line::from(track_trunc.as_str()).width();
-        let keys_budget = total_w.saturating_sub(track_w + ver_w + 6);
+        let right_w = eq_w + track_w;
+        let keys_budget = total_w.saturating_sub(right_w + 2);
         let keys_trunc = truncate_to_width(keys_hint, keys_budget);
         let keys_w = Line::from(keys_trunc.as_str()).width();
-        let gap1 = total_w.saturating_sub(keys_w + track_w + ver_w + 2) / 2;
-        let gap2 = total_w.saturating_sub(keys_w + gap1 + track_w + ver_w);
-        let line = Line::from(vec![
-            Span::styled(keys_trunc, Style::default().fg(colors.text_muted)),
-            Span::raw(" ".repeat(gap1.max(1))),
-            Span::styled(track_trunc, Style::default().fg(colors.accent)),
-            Span::raw(" ".repeat(gap2.max(1))),
-            Span::styled(
-                ver,
-                Style::default()
-                    .fg(colors.accent_alt)
-                    .add_modifier(Modifier::BOLD),
-            ),
-        ]);
-        frame.render_widget(Paragraph::new(line), Rect::new(padded.x, row_y, padded.width, 1));
-    } else if show_track {
-        let track_trunc = truncate_to_width(&track_label, total_w / 2);
-        let keys_trunc = truncate_to_width(
-            keys_hint,
-            total_w.saturating_sub(Line::from(track_trunc.as_str()).width() + 2),
+        let gap = total_w.saturating_sub(keys_w + right_w);
+
+        let mut spans = Vec::with_capacity(8);
+        spans.push(Span::styled(
+            keys_trunc,
+            Style::default().fg(colors.text_muted),
+        ));
+        spans.push(Span::raw(" ".repeat(gap.max(1))));
+        spans.extend(eq_spans);
+        spans.push(Span::raw(" "));
+        spans.push(Span::styled(track_trunc, Style::default().fg(colors.accent)));
+        frame.render_widget(
+            Paragraph::new(Line::from(spans)),
+            Rect::new(padded.x, row_y, padded.width, 1),
         );
-        let line = Line::from(vec![
-            Span::styled(keys_trunc, Style::default().fg(colors.text_muted)),
-            Span::raw("  "),
-            Span::styled(track_trunc, Style::default().fg(colors.accent)),
-        ]);
-        frame.render_widget(Paragraph::new(line), Rect::new(padded.x, row_y, padded.width, 1));
     } else {
         frame.render_widget(
             Paragraph::new(Span::styled(
@@ -4431,6 +4425,57 @@ fn render_prototype_footer(
             Rect::new(padded.x, row_y, padded.width, 1),
         );
     }
+}
+
+/// 4-bar mini dancing equalizer right before the track title in the bottom-right footer.
+/// Uses live FFT energy from `app.visualizer.bars` when playing (with a rhythmic fallback),
+/// and flattens cleanly when paused.
+fn mini_eq_spans(app: &App, colors: &ThemeColors) -> Vec<Span<'static>> {
+    const LEVELS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+    let playing = app.playback.status == PlaybackStatus::Playing;
+    if !playing {
+        return vec![
+            Span::styled("▁", Style::default().fg(colors.text_muted)),
+            Span::styled("▁", Style::default().fg(colors.text_muted)),
+            Span::styled("▁", Style::default().fg(colors.text_muted)),
+            Span::styled("▁", Style::default().fg(colors.text_muted)),
+        ];
+    }
+
+    let bars = &app.visualizer.latest.bars;
+    let has_fft = bars.iter().any(|&v| v > 4);
+    let step = app.deck_step as usize;
+    let bar_colors = [colors.vis_low, colors.vis_mid, colors.vis_high, colors.accent];
+    let fallback_patterns: [[usize; 4]; 6] = [
+        [2, 6, 4, 3],
+        [4, 7, 5, 2],
+        [5, 3, 7, 4],
+        [3, 5, 6, 7],
+        [6, 4, 3, 5],
+        [2, 5, 7, 4],
+    ];
+    let pat = fallback_patterns[step % fallback_patterns.len()];
+
+    (0..4)
+        .map(|i| {
+            let level = if has_fft && !bars.is_empty() {
+                let idx = (i * bars.len()) / 4;
+                let end = (((i + 1) * bars.len()) / 4).max(idx + 1).min(bars.len());
+                let avg: f32 = bars[idx..end]
+                    .iter()
+                    .map(|&v| v as f32 / 255.0)
+                    .sum::<f32>()
+                    / (end - idx).max(1) as f32;
+                ((avg.clamp(0.0, 1.0) * 7.0).round() as usize).clamp(1, 7)
+            } else {
+                pat[i]
+            };
+            Span::styled(
+                LEVELS[level].to_string(),
+                Style::default().fg(bar_colors[i]),
+            )
+        })
+        .collect()
 }
 
 #[allow(dead_code)]
@@ -5566,7 +5611,7 @@ mod tests {
         assert!(all_text.contains("▶|"));
         assert!(!all_text.contains('⏪'));
         assert!(!all_text.contains('⏩'));
-        assert!(compact.contains("哔哩音乐v0.1.0"));
+        assert!(compact.contains("晴天·周杰伦"));
     }
 
     #[test]
