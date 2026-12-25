@@ -2764,7 +2764,8 @@ impl App {
                     let target_row = if self.view == View::Settings {
                         regions.settings_row_map.get(vis_row).copied().flatten()
                     } else {
-                        let row = vis_row + regions.list_scroll_offset;
+                        let stride = regions.list_item_height.max(1) as usize;
+                        let row = (vis_row / stride) + regions.list_scroll_offset;
                         (row < self.current_list_len()).then_some(row)
                     };
                     if let Some(row) = target_row {

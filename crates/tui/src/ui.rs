@@ -58,6 +58,7 @@ pub struct LayoutRegions {
     pub main_list: Rect,
     pub list_footer: Option<Rect>,
     pub list_scroll_offset: usize,
+    pub list_item_height: u16,
     pub settings_row_map: Vec<Option<usize>>,
     pub settings_preview: Option<Rect>,
     pub settings_hint: Option<Rect>,
@@ -632,7 +633,25 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
         }
     }
 
-    // Compute list scroll offset (and display-row -> field map for grouped Settings).
+    // Compute list card stride, scroll offset, and display-row -> field map for Settings.
+    regions.list_item_height = match app.view {
+        View::Settings | View::Lyrics | View::Account => 1,
+        View::Discover => {
+            if regions.main_list.height >= 6 {
+                2
+            } else {
+                1
+            }
+        }
+        View::Search | View::Library | View::Queue | View::Pages => {
+            if regions.main_list.height >= 6 {
+                3
+            } else {
+                1
+            }
+        }
+    };
+
     let visible_rows = regions.main_list.height as usize;
     if visible_rows > 0 {
         if app.view == View::Settings {
@@ -654,9 +673,11 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
                 })
                 .collect();
         } else {
+            let stride = regions.list_item_height.max(1) as usize;
+            let visible_items = (visible_rows / stride).max(1);
             let sel = app.current_selected_index();
-            if sel >= visible_rows {
-                regions.list_scroll_offset = sel + 1 - visible_rows;
+            if sel >= visible_items {
+                regions.list_scroll_offset = sel + 1 - visible_items;
             }
         }
     }
@@ -1969,9 +1990,10 @@ fn render_home_dashboard(
                     regions.main_list,
                 );
             } else {
-                let vis_h = regions.main_list.height as usize;
+                let stride = regions.list_item_height.max(1) as usize;
+                let vis_items = (regions.main_list.height as usize / stride).max(1);
                 let start = regions.list_scroll_offset.min(tracks.len());
-                let end = (start + vis_h).min(tracks.len());
+                let end = (start + vis_items).min(tracks.len());
                 let row_w = regions.main_list.width as usize;
                 let items: Vec<ListItem<'_>> = tracks[start..end]
                     .iter()
@@ -1984,59 +2006,27 @@ fn render_home_dashboard(
                             .current_track
                             .as_ref()
                             .is_some_and(|cur| cur.id == t.id);
-                        let dur = format_ms(t.duration_secs.saturating_mul(1000));
-                        let prefix = if is_sel { "▌" } else { " " };
-                        let num_col = if is_playing {
-                            " ♪ ".to_string()
+                        let dur = format_secs(t.duration_secs);
+                        let subtitle = if app.liked_keys.contains(&t.id) {
+                            format!("{}  ·  ♥", t.artist.name)
                         } else {
-                            format!("{:>2} ", idx + 1)
+                            t.artist.name.clone()
                         };
-                        let prefix_w = 2 + Line::from(num_col.as_str()).width();
-                        let name_budget = row_w.saturating_sub(prefix_w + dur.len() + 2).max(6);
-                        let clean_name = truncate_to_width(&t.title, name_budget);
-                        let pad = row_w.saturating_sub(
-                            prefix_w + Line::from(clean_name.as_str()).width() + dur.len() + 1,
-                        );
-                        let line = Line::from(vec![
-                            Span::styled(
-                                format!("{prefix} "),
-                                Style::default()
-                                    .fg(if is_sel { colors.accent } else { colors.text_muted })
-                                    .add_modifier(Modifier::BOLD),
-                            ),
-                            Span::styled(
-                                num_col,
-                                if is_playing {
-                                    Style::default()
-                                        .fg(colors.accent)
-                                        .add_modifier(Modifier::BOLD)
-                                } else {
-                                    Style::default().fg(colors.text_muted)
-                                },
-                            ),
-                            Span::styled(
-                                clean_name,
-                                if is_playing {
-                                    Style::default()
-                                        .fg(colors.accent)
-                                        .add_modifier(Modifier::BOLD)
-                                } else if is_sel {
-                                    Style::default()
-                                        .fg(colors.active_fg)
-                                        .add_modifier(Modifier::BOLD)
-                                } else {
-                                    Style::default().fg(colors.text)
-                                },
-                            ),
-                            Span::raw(" ".repeat(pad)),
-                            Span::styled(dur, Style::default().fg(colors.text_muted)),
-                        ]);
-                        let row_style = if is_sel {
-                            Style::default().bg(colors.active_bg)
-                        } else {
-                            Style::default()
-                        };
-                        ListItem::new(line).style(row_style)
+                        build_card_list_item(
+                            CardItemSpec {
+                                index: idx,
+                                is_selected: is_sel,
+                                is_playing,
+                                title: &t.title,
+                                liked: app.liked_keys.contains(&t.id),
+                                subtitle: &subtitle,
+                                right_label: &dur,
+                                width: row_w,
+                                stride,
+                                dimmed_tags: false,
+                            },
+                            colors,
+                        )
                     })
                     .collect();
                 frame.render_widget(List::new(items), regions.main_list);
@@ -2511,43 +2501,39 @@ fn render_favorites_view(
         return;
     }
 
+    let stride = regions.list_item_height.max(1) as usize;
+    let vis_items = (regions.main_list.height as usize / stride).max(1);
+    let w = regions.main_list.width as usize;
     let items: Vec<ListItem<'_>> = app
         .fav_folders
         .iter()
         .skip(regions.list_scroll_offset)
-        .take(regions.main_list.height as usize)
+        .take(vis_items)
         .enumerate()
         .map(|(visible_i, folder)| {
             let idx = regions.list_scroll_offset + visible_i;
             let is_sel = idx == app.fav_folder_selected;
-            let badge = if folder.is_season { " [合集]" } else { "" };
-            let bar = if is_sel {
-                Span::styled("▌ ", Style::default().fg(colors.accent))
+            let kind = if folder.is_season {
+                "哔哩哔哩合集  ·  按回车浏览"
             } else {
-                Span::raw("  ")
+                "哔哩哔哩收藏夹  ·  按回车浏览 / 按 i 转存"
             };
-            ListItem::new(Line::from(vec![
-                bar,
-                Span::styled(
-                    folder.title.as_str(),
-                    if is_sel {
-                        Style::default()
-                            .fg(colors.active_fg)
-                            .add_modifier(Modifier::BOLD)
-                    } else {
-                        Style::default().fg(colors.text)
-                    },
-                ),
-                Span::styled(
-                    format!("  ({} 首){badge}", folder.media_count),
-                    Style::default().fg(colors.text_muted),
-                ),
-            ]))
-            .style(if is_sel {
-                Style::default().bg(colors.active_bg)
-            } else {
-                Style::default()
-            })
+            let right = format!("{} 首", folder.media_count);
+            build_card_list_item(
+                CardItemSpec {
+                    index: idx,
+                    is_selected: is_sel,
+                    is_playing: false,
+                    title: &folder.title,
+                    liked: false,
+                    subtitle: kind,
+                    right_label: &right,
+                    width: w,
+                    stride,
+                    dimmed_tags: false,
+                },
+                colors,
+            )
         })
         .collect();
     frame.render_widget(List::new(items), regions.main_list);
@@ -2623,43 +2609,39 @@ fn render_playlists_view(
         return;
     }
 
+    let stride = regions.list_item_height.max(1) as usize;
+    let vis_items = (regions.main_list.height as usize / stride).max(1);
+    let w = regions.main_list.width as usize;
     let items: Vec<ListItem<'_>> = app
         .playlists
         .iter()
         .skip(regions.list_scroll_offset)
-        .take(regions.main_list.height as usize)
+        .take(vis_items)
         .enumerate()
         .map(|(visible_i, pl)| {
             let idx = regions.list_scroll_offset + visible_i;
             let is_sel = idx == app.playlist_selected;
-            let builtin = if pl.is_builtin_liked { " [默认]" } else { "" };
-            let bar = if is_sel {
-                Span::styled("▌ ", Style::default().fg(colors.accent))
+            let kind = if pl.is_builtin_liked {
+                "默认收藏歌单  ·  按回车打开"
             } else {
-                Span::raw("  ")
+                "本地自建歌单  ·  按回车打开 / 按 d 删除"
             };
-            ListItem::new(Line::from(vec![
-                bar,
-                Span::styled(
-                    pl.name.as_str(),
-                    if is_sel {
-                        Style::default()
-                            .fg(colors.active_fg)
-                            .add_modifier(Modifier::BOLD)
-                    } else {
-                        Style::default().fg(colors.text)
-                    },
-                ),
-                Span::styled(
-                    format!("  ({} 首){builtin}", pl.track_count),
-                    Style::default().fg(colors.text_muted),
-                ),
-            ]))
-            .style(if is_sel {
-                Style::default().bg(colors.active_bg)
-            } else {
-                Style::default()
-            })
+            let right = format!("{} 首", pl.track_count);
+            build_card_list_item(
+                CardItemSpec {
+                    index: idx,
+                    is_selected: is_sel,
+                    is_playing: false,
+                    title: &pl.name,
+                    liked: pl.is_builtin_liked,
+                    subtitle: kind,
+                    right_label: &right,
+                    width: w,
+                    stride,
+                    dimmed_tags: false,
+                },
+                colors,
+            )
         })
         .collect();
     frame.render_widget(List::new(items), regions.main_list);
@@ -2802,6 +2784,147 @@ fn build_aligned_title_spans(
     spans
 }
 
+struct CardItemSpec<'a> {
+    index: usize,
+    is_selected: bool,
+    is_playing: bool,
+    title: &'a str,
+    liked: bool,
+    subtitle: &'a str,
+    right_label: &'a str,
+    width: usize,
+    stride: usize,
+    dimmed_tags: bool,
+}
+
+/// Build a clean 2- or 3-row card `ListItem` matching the modern spacious list design:
+/// - Row 0: `▌ 01  Title [tag] ♥                       04:29`
+/// - Row 1: `▌     Artist · metadata` (full-width highlight with continuous left accent bar)
+/// - Row 2 (when `stride >= 3`): subtle full-width hairline divider `────────`
+fn build_card_list_item(spec: CardItemSpec<'_>, colors: &ThemeColors) -> ListItem<'static> {
+    let w = spec.width;
+    let bg_style = if spec.is_selected {
+        Style::default().bg(colors.active_bg)
+    } else {
+        Style::default()
+    };
+
+    let bar_span = if spec.is_selected {
+        Span::styled(
+            "▌ ",
+            bg_style.fg(colors.accent).add_modifier(Modifier::BOLD),
+        )
+    } else {
+        Span::styled("  ", bg_style)
+    };
+
+    let idx_str = if spec.is_playing {
+        "♪   ".to_string()
+    } else {
+        format!("{:02}  ", spec.index + 1)
+    };
+    let idx_w = Line::from(idx_str.as_str()).width();
+    let idx_style = if spec.is_playing || spec.is_selected {
+        bg_style.fg(colors.accent).add_modifier(Modifier::BOLD)
+    } else {
+        bg_style.fg(colors.text_muted)
+    };
+
+    let right_text = format!(" {} ", spec.right_label);
+    let right_w = Line::from(right_text.as_str()).width();
+    let right_style = bg_style.fg(if spec.is_selected {
+        colors.text_secondary
+    } else {
+        colors.text_muted
+    });
+
+    let title_style = if spec.is_playing {
+        bg_style.fg(colors.accent).add_modifier(Modifier::BOLD)
+    } else if spec.is_selected {
+        bg_style.fg(colors.active_fg).add_modifier(Modifier::BOLD)
+    } else {
+        bg_style.fg(colors.text)
+    };
+    let tag_style = bg_style.fg(colors.text_muted);
+    let heart_style = bg_style.fg(colors.accent);
+
+    let title_w = w.saturating_sub(2 + idx_w + right_w);
+    let mut row0_spans = vec![bar_span.clone(), Span::styled(idx_str, idx_style)];
+    if spec.dimmed_tags {
+        let dummy = Track {
+            id: bilimusic_core::models::TrackId::new("", ""),
+            title: spec.title.to_string(),
+            artist: bilimusic_core::models::Artist {
+                id: None,
+                name: String::new(),
+            },
+            duration_secs: 0,
+            cover_url: String::new(),
+            page_count: 1,
+            part_title: None,
+        };
+        row0_spans.extend(build_aligned_title_spans(
+            &dummy,
+            spec.liked,
+            false,
+            title_w,
+            title_style,
+            tag_style,
+            heart_style,
+        ));
+    } else {
+        let heart_w = if spec.liked { 2 } else { 0 };
+        let clean = truncate_to_width(spec.title, title_w.saturating_sub(heart_w));
+        let clean_w = Line::from(clean.as_str()).width();
+        row0_spans.push(Span::styled(clean, title_style));
+        let mut used = clean_w;
+        if spec.liked && used + 2 <= title_w {
+            row0_spans.push(Span::styled(" ♥", heart_style));
+            used += 2;
+        }
+        if used < title_w {
+            row0_spans.push(Span::styled(" ".repeat(title_w - used), bg_style));
+        }
+    }
+    row0_spans.push(Span::styled(right_text, right_style));
+
+    if spec.stride <= 1 {
+        return ListItem::new(Line::from(row0_spans)).style(bg_style);
+    }
+
+    let indent = " ".repeat(idx_w);
+    let sub_budget = w.saturating_sub(2 + idx_w + 1);
+    let sub_trunc = truncate_to_width(spec.subtitle, sub_budget);
+    let sub_w = Line::from(sub_trunc.as_str()).width();
+    let sub_pad = w.saturating_sub(2 + idx_w + sub_w);
+    let sub_style = bg_style.fg(if spec.is_selected {
+        colors.text_secondary
+    } else {
+        colors.text_muted
+    });
+
+    let row1 = Line::from(vec![
+        bar_span,
+        Span::styled(indent, bg_style),
+        Span::styled(sub_trunc, sub_style),
+        Span::styled(" ".repeat(sub_pad), bg_style),
+    ]);
+
+    let mut lines = vec![Line::from(row0_spans), row1];
+    if spec.stride >= 3 {
+        let div_fg = if colors.native_ansi {
+            colors.border
+        } else {
+            lerp_color(colors.surface, colors.border, 0.45)
+        };
+        lines.push(Line::from(Span::styled(
+            "─".repeat(w),
+            Style::default().fg(div_fg),
+        )));
+    }
+    ListItem::new(lines)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_track_table(
     frame: &mut Frame<'_>,
@@ -2819,50 +2942,33 @@ fn render_track_table(
         return;
     }
 
-    let sel_w = 2usize; // "▌ " or "  "
-    let idx_w = 4usize; // " ♪  " or "  1 "
-    let dur_w = 6usize; // " 03:45"
-    let artist_w = if w >= 72 {
-        18
-    } else if w >= 52 {
-        13
-    } else {
-        0
-    };
-    let artist_gap = if artist_w > 0 { 2 } else { 0 };
-    let title_w = w.saturating_sub(sel_w + idx_w + dur_w + artist_w + artist_gap);
+    let stride = if list_area.height >= 6 { 3 } else { 1 };
+    let vis_items = (list_area.height as usize / stride).max(1);
 
     if let Some(hdr) = header_area {
-        let mut hspans = vec![
-            Span::raw("  "),
+        let left_text = format!(" 列表  共 {} 首", tracks.len());
+        let right_text = "时长 ";
+        let left_w = Line::from(left_text.as_str()).width();
+        let right_w = Line::from(right_text).width();
+        let gap = w.saturating_sub(left_w + right_w);
+        let hline = Line::from(vec![
             Span::styled(
-                format!("{:>3} ", "#"),
-                Style::default().fg(colors.text_muted),
+                left_text,
+                Style::default()
+                    .fg(colors.text_secondary)
+                    .add_modifier(Modifier::BOLD),
             ),
-            Span::styled(
-                pad_to_width("标题", title_w),
-                Style::default().fg(colors.text_muted),
-            ),
-        ];
-        if artist_w > 0 {
-            hspans.push(Span::raw("  "));
-            hspans.push(Span::styled(
-                pad_to_width("UP 主", artist_w),
-                Style::default().fg(colors.text_muted),
-            ));
-        }
-        hspans.push(Span::styled(
-            right_align_to_width("时长", dur_w),
-            Style::default().fg(colors.text_muted),
-        ));
-        frame.render_widget(Paragraph::new(Line::from(hspans)), hdr);
+            Span::raw(" ".repeat(gap)),
+            Span::styled(right_text, Style::default().fg(colors.text_muted)),
+        ]);
+        frame.render_widget(Paragraph::new(hline), hdr);
     }
 
     let show_part = playing_index_override.is_some();
     let items: Vec<ListItem<'_>> = tracks
         .iter()
         .skip(scroll_offset)
-        .take(list_area.height as usize)
+        .take(vis_items)
         .enumerate()
         .map(|(visible_i, track)| {
             let idx = scroll_offset + visible_i;
@@ -2875,80 +2981,48 @@ fn render_track_table(
                     .as_ref()
                     .is_some_and(|t| t.id == track.id),
             };
-            let bg_style = if is_sel {
-                Style::default().bg(colors.active_bg)
+            let is_liked = app.liked_keys.contains(&track.id);
+            let title_owned = if show_part {
+                if let Some(part) = track.part_title.as_deref().filter(|p| !p.trim().is_empty()) {
+                    format!("{} [{}]", track.title, part)
+                } else {
+                    track.title.clone()
+                }
             } else {
-                Style::default()
+                track.title.clone()
             };
 
-            let sel_span = if is_sel {
-                Span::styled(
-                    "▌ ",
-                    bg_style.fg(colors.accent).add_modifier(Modifier::BOLD),
-                )
-            } else {
-                Span::styled("  ", bg_style)
-            };
-
-            let idx_span = if is_playing {
-                Span::styled(
-                    " ♪  ",
-                    bg_style.fg(colors.accent).add_modifier(Modifier::BOLD),
-                )
-            } else {
-                Span::styled(
-                    format!("{:>3} ", idx + 1),
-                    bg_style.fg(if is_sel {
-                        colors.active_fg
-                    } else {
-                        colors.text_muted
-                    }),
-                )
-            };
-
-            let title_style = if is_playing {
-                bg_style.fg(colors.accent).add_modifier(Modifier::BOLD)
-            } else if is_sel {
-                bg_style.fg(colors.active_fg).add_modifier(Modifier::BOLD)
-            } else {
-                bg_style.fg(colors.text)
-            };
-            let tag_style = bg_style.fg(colors.text_muted);
-            let heart_style = bg_style.fg(colors.accent);
-
-            let mut row_spans = vec![sel_span, idx_span];
-            row_spans.extend(build_aligned_title_spans(
-                track,
-                app.liked_keys.contains(&track.id),
-                show_part,
-                title_w,
-                title_style,
-                tag_style,
-                heart_style,
-            ));
-
-            if artist_w > 0 {
-                let artist_text = pad_to_width(
-                    &truncate_to_width(&track.artist.name, artist_w),
-                    artist_w,
-                );
-                row_spans.push(Span::styled("  ", bg_style));
-                row_spans.push(Span::styled(
-                    artist_text,
-                    bg_style.fg(if is_sel {
-                        colors.active_fg
-                    } else {
-                        colors.text_secondary
-                    }),
-                ));
+            let mut meta_parts = Vec::with_capacity(4);
+            if !track.artist.name.trim().is_empty() {
+                meta_parts.push(track.artist.name.clone());
             }
+            if !track.id.bvid.trim().is_empty() {
+                meta_parts.push(track.id.bvid.clone());
+            }
+            if track.page_count > 1 {
+                meta_parts.push(format!("共 {}P", track.page_count));
+            }
+            if is_liked {
+                meta_parts.push("♥ 已收藏".to_string());
+            }
+            let subtitle = meta_parts.join("  ·  ");
+            let dur = format_secs(track.duration_secs);
 
-            row_spans.push(Span::styled(
-                format!(" {:>5}", format_secs(track.duration_secs)),
-                bg_style.fg(colors.text_muted),
-            ));
-
-            ListItem::new(Line::from(row_spans)).style(bg_style)
+            build_card_list_item(
+                CardItemSpec {
+                    index: idx,
+                    is_selected: is_sel,
+                    is_playing,
+                    title: &title_owned,
+                    liked: is_liked,
+                    subtitle: &subtitle,
+                    right_label: &dur,
+                    width: w,
+                    stride,
+                    dimmed_tags: true,
+                },
+                colors,
+            )
         })
         .collect();
 
@@ -3334,11 +3408,20 @@ fn render_multip_view(
         return;
     }
 
+    let stride = regions.list_item_height.max(1) as usize;
+    let vis_items = (regions.main_list.height as usize / stride).max(1);
+    let w = regions.main_list.width as usize;
+    let total_pages = app.multip_pages.len();
+    let artist_name = app
+        .multip_track
+        .as_ref()
+        .map(|t| t.artist.name.as_str())
+        .unwrap_or("");
     let items: Vec<ListItem<'_>> = app
         .multip_pages
         .iter()
         .skip(regions.list_scroll_offset)
-        .take(regions.main_list.height as usize)
+        .take(vis_items)
         .enumerate()
         .map(|(visible_i, page)| {
             let idx = regions.list_scroll_offset + visible_i;
@@ -3348,41 +3431,27 @@ fn render_multip_view(
                 .as_ref()
                 .zip(app.playback.current_track.as_ref())
                 .is_some_and(|(base, cur)| cur.id.bvid == base.id.bvid && cur.id.cid == page.cid);
-            let bg_style = if is_sel {
-                Style::default().bg(colors.active_bg)
+            let sub = if artist_name.is_empty() {
+                format!("第 {} / {} 分集", page.page, total_pages)
             } else {
-                Style::default()
+                format!("{artist_name}  ·  第 {} / {} 分集", page.page, total_pages)
             };
-            let bar = if is_sel {
-                Span::styled("▌ ", bg_style.fg(colors.accent))
-            } else {
-                Span::styled("  ", bg_style)
-            };
-            let idx_span = if is_playing {
-                Span::styled(
-                    " ♪  ",
-                    bg_style.fg(colors.accent).add_modifier(Modifier::BOLD),
-                )
-            } else {
-                Span::styled(format!("P{:>2} ", page.page), bg_style.fg(colors.text_muted))
-            };
-            let title_style = if is_playing {
-                bg_style.fg(colors.accent).add_modifier(Modifier::BOLD)
-            } else if is_sel {
-                bg_style.fg(colors.active_fg).add_modifier(Modifier::BOLD)
-            } else {
-                bg_style.fg(colors.text)
-            };
-            ListItem::new(Line::from(vec![
-                bar,
-                idx_span,
-                Span::styled(page.part.as_str(), title_style),
-                Span::styled(
-                    format!("  ({})", format_secs(page.duration_secs)),
-                    bg_style.fg(colors.text_muted),
-                ),
-            ]))
-            .style(bg_style)
+            let dur = format_secs(page.duration_secs);
+            build_card_list_item(
+                CardItemSpec {
+                    index: idx,
+                    is_selected: is_sel,
+                    is_playing,
+                    title: &page.part,
+                    liked: false,
+                    subtitle: &sub,
+                    right_label: &dur,
+                    width: w,
+                    stride,
+                    dimmed_tags: true,
+                },
+                colors,
+            )
         })
         .collect();
     frame.render_widget(List::new(items), regions.main_list);
@@ -4845,15 +4914,6 @@ fn split_two_display_lines(s: &str, max_width: usize) -> (String, Option<String>
     }
 }
 
-fn right_align_to_width(s: &str, target_width: usize) -> String {
-    let w = Line::from(s).width();
-    if w >= target_width {
-        s.to_string()
-    } else {
-        format!("{}{s}", " ".repeat(target_width - w))
-    }
-}
-
 fn truncate_to_width(s: &str, max_width: usize) -> String {
     if max_width == 0 {
         return String::new();
@@ -5027,13 +5087,15 @@ mod tests {
         let buf = terminal.backend().buffer();
         let content: String = buf.content().iter().map(|c| c.symbol()).collect();
         let compact: String = content.chars().filter(|c| !c.is_whitespace()).collect();
-        assert!(compact.contains("标题"));
-        assert!(compact.contains("UP主"));
+        assert!(compact.contains("共2首"));
         assert!(compact.contains("时长"));
         assert!(compact.contains("夜曲"));
+        assert!(compact.contains("周杰伦"));
         assert!(compact.contains("03:46"));
+        assert!(compact.contains("02"));
         assert!(content.contains('♪'));
         assert!(content.contains('▌'));
+        assert!(content.contains('─'));
 
         // Verify bracketed tag is rendered in muted color while main title uses accent.
         let colors = theme_colors(app.active_palette());
