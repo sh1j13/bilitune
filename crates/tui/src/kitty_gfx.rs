@@ -250,6 +250,7 @@ impl KittyOverlayManager {
         }
 
         let obstructed = app.help_open
+            || app.queue_modal_open
             || app.qr_modal.is_some()
             || app.sms_modal.is_some()
             || app.new_playlist_modal.is_some()

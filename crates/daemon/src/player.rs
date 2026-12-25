@@ -28,6 +28,7 @@ use crate::audio::{AudioEngine, AudioEvent};
 
 const EVENT_CHANNEL_CAPACITY: usize = 256;
 const MAX_RECOVERY_ATTEMPTS: usize = 2;
+const MAX_CONSECUTIVE_ERROR_SKIPS: usize = 5;
 const DEFAULT_RETRY_BACKOFFS: [Duration; MAX_RECOVERY_ATTEMPTS] =
     [Duration::from_secs(1), Duration::from_secs(3)];
 const HEALTHY_PLAYING_RESET_THRESHOLD: Duration = Duration::from_secs(5);
@@ -312,6 +313,7 @@ struct SharedState {
     loaded_generation: Option<u64>,
     recovery_attempts: usize,
     recovery_in_flight: bool,
+    consecutive_error_skips: usize,
     current_cover: Option<(u64, PathBuf)>,
     current_lyrics: Option<LyricsDocument>,
     roaming_active: bool,
@@ -356,26 +358,83 @@ impl TaskContext {
         category: &str,
         message: String,
     ) {
-        let snapshot = {
+        let skip_plan = {
+            let _engine_guard = lock_unpoisoned(&self.engine_op_lock);
             let mut st = lock_unpoisoned(&self.shared);
             if !self.is_current(generation) {
                 return;
             }
-            st.desired_playing = false;
-            st.loaded_generation = None;
-            st.recovery_in_flight = false;
-            st.playing_since = None;
-            st.pending_resume_position_ms = None;
-            st.buffering_seq = st.buffering_seq.wrapping_add(1);
-            st.playback.status = PlaybackStatus::Error;
-            st.playback.error_message = Some(message.clone());
-            st.playback.clone()
+            let len = st.queue.len();
+            let max_skips = MAX_CONSECUTIVE_ERROR_SKIPS.min(len.saturating_sub(1));
+            let next_idx = if st.desired_playing
+                && category != "risk_control"
+                && len > 1
+                && st.consecutive_error_skips < max_skips
+            {
+                st.playback.current_index.and_then(|cur| {
+                    if cur >= len {
+                        return None;
+                    }
+                    match st.playback.play_mode {
+                        PlayMode::Sequential => (cur + 1 < len).then_some(cur + 1),
+                        PlayMode::LoopAll | PlayMode::LoopOne => Some((cur + 1) % len),
+                        PlayMode::Shuffle => Some(pick_shuffle_index(len, Some(cur))),
+                    }
+                })
+            } else {
+                None
+            };
+
+            if let Some(next_idx) = next_idx {
+                let next_track = st.queue[next_idx].clone();
+                let next_gen = bump_generation(&self.play_generation, &self.cancel_notify);
+                st.consecutive_error_skips += 1;
+                st.desired_playing = true;
+                st.loaded_generation = None;
+                st.recovery_attempts = 0;
+                st.recovery_in_flight = false;
+                st.roaming_in_flight = false;
+                st.current_cover = None;
+                st.current_lyrics = None;
+                st.playing_since = None;
+                st.pending_resume_position_ms = None;
+                st.buffering_seq = st.buffering_seq.wrapping_add(1);
+                record_roaming_seen(&mut st, &next_track.id.bvid);
+                st.playback.status = PlaybackStatus::Loading;
+                st.playback.current_index = Some(next_idx);
+                st.playback.current_track = Some(next_track.clone());
+                st.playback.position_ms = 0;
+                st.playback.duration_ms = next_track.duration_secs.saturating_mul(1000);
+                st.playback.error_message = None;
+                let _ = self.engine.stop();
+                Some((next_gen, next_track, st.playback.clone()))
+            } else {
+                st.desired_playing = false;
+                st.loaded_generation = None;
+                st.recovery_in_flight = false;
+                st.playing_since = None;
+                st.pending_resume_position_ms = None;
+                st.buffering_seq = st.buffering_seq.wrapping_add(1);
+                st.playback.status = PlaybackStatus::Error;
+                st.playback.error_message = Some(message.clone());
+                None
+            }
         };
-        self.emit(DaemonEvent::StateChanged(snapshot));
-        self.emit(DaemonEvent::ErrorOccurred {
-            category: category.to_string(),
-            message,
-        });
+
+        if let Some((next_gen, next_track, next_snapshot)) = skip_plan {
+            self.emit(DaemonEvent::ErrorOccurred {
+                category: category.to_string(),
+                message: format!("{message}，已自动跳过至下一首"),
+            });
+            start_playback_tasks(self.clone(), next_gen, next_track, next_snapshot);
+        } else {
+            let snapshot = lock_unpoisoned(&self.shared).playback.clone();
+            self.emit(DaemonEvent::StateChanged(snapshot));
+            self.emit(DaemonEvent::ErrorOccurred {
+                category: category.to_string(),
+                message,
+            });
+        }
     }
 }
 
@@ -490,6 +549,7 @@ impl PlayerService {
                 loaded_generation: None,
                 recovery_attempts: 0,
                 recovery_in_flight: false,
+                consecutive_error_skips: 0,
                 current_cover: None,
                 current_lyrics: None,
                 roaming_active: false,
@@ -806,6 +866,7 @@ impl PlayerService {
                 st.loaded_generation = None;
                 st.recovery_attempts = 0;
                 st.recovery_in_flight = false;
+                st.consecutive_error_skips = 0;
                 st.roaming_in_flight = false;
                 st.current_cover = None;
                 st.current_lyrics = None;
@@ -892,6 +953,7 @@ impl PlayerService {
                 st.loaded_generation = None;
                 st.recovery_attempts = 0;
                 st.recovery_in_flight = false;
+                st.consecutive_error_skips = 0;
                 st.roaming_in_flight = false;
                 st.current_cover = None;
                 st.current_lyrics = None;
@@ -927,6 +989,7 @@ impl PlayerService {
                 st.loaded_generation = None;
                 st.recovery_attempts = 0;
                 st.recovery_in_flight = false;
+                st.consecutive_error_skips = 0;
                 st.roaming_in_flight = false;
                 st.current_cover = None;
                 st.current_lyrics = None;
@@ -1168,6 +1231,7 @@ impl PlayerService {
                 st.loaded_generation = None;
                 st.recovery_attempts = 0;
                 st.recovery_in_flight = false;
+                st.consecutive_error_skips = 0;
                 st.roaming_in_flight = false;
                 st.playing_since = None;
                 st.pending_resume_position_ms = None;
@@ -1198,6 +1262,7 @@ impl PlayerService {
                 st.loaded_generation = None;
                 st.recovery_attempts = 0;
                 st.recovery_in_flight = false;
+                st.consecutive_error_skips = 0;
                 st.roaming_in_flight = false;
                 st.playing_since = None;
                 st.pending_resume_position_ms = None;
@@ -1483,6 +1548,7 @@ impl PlayerService {
                         if st.desired_playing {
                             st.playback.status = PlaybackStatus::Playing;
                             st.playing_since = Some(Instant::now());
+                        st.consecutive_error_skips = 0;
                         } else {
                             st.playback.status = PlaybackStatus::Paused;
                         }
@@ -1548,6 +1614,7 @@ impl PlayerService {
                             return;
                         }
                         st.playing_since = Some(Instant::now());
+                        st.consecutive_error_skips = 0;
                         if st.playback.status == PlaybackStatus::Buffering {
                             st.buffering_seq = st.buffering_seq.wrapping_add(1);
                         }
@@ -3501,7 +3568,7 @@ mod tests {
             .lock()
             .unwrap()
             .push_back(Err(BiliError::ChargeOnlyPreview("vip only".into())));
-        let (mut svc, _engine) = build_harness(
+        let (mut svc, engine) = build_harness(
             Arc::clone(&resolver),
             Arc::new(MockCovers::new()),
             Arc::new(MockAuth::new()),
@@ -3510,13 +3577,23 @@ mod tests {
         let mut events = svc.subscribe_events();
         svc.set_queue(vec![mock_track("BV1"), mock_track("BV2")]);
 
+        // Charge-only preview skips recovery retries on BV1 and auto-skips to BV2.
         svc.play_at(0).await.unwrap();
         wait_until(
-            || svc.state().status == PlaybackStatus::Error,
-            "immediate Error for charge-only",
+            || {
+                svc.current_index() == Some(1)
+                    && engine
+                        .loaded_urls
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .any(|u| u.contains("/BV2/"))
+            },
+            "auto-skip to BV2 after charge-only error on BV1",
         )
         .await;
-        assert_eq!(resolver.calls.lock().unwrap().len(), 1);
+        // Exactly 2 calls: 1 failed call for BV1 (no retries) + 1 successful call for BV2.
+        assert_eq!(resolver.calls.lock().unwrap().len(), 2);
 
         let mut categories = Vec::new();
         while let Ok(ev) = events.try_recv() {
@@ -3526,16 +3603,17 @@ mod tests {
         }
         assert_eq!(categories, vec!["charge_only"]);
 
+        // Risk control skips recovery retries AND does not auto-skip to avoid hammering the API.
         resolver
             .scripted
             .lock()
             .unwrap()
             .push_back(Err(BiliError::RiskControl("412".into())));
-        svc.play_at(1).await.unwrap();
+        svc.play_at(0).await.unwrap();
         wait_until(
             || {
                 svc.state().status == PlaybackStatus::Error
-                    && resolver.calls.lock().unwrap().len() == 2
+                    && resolver.calls.lock().unwrap().len() == 3
             },
             "immediate Error for risk control",
         )

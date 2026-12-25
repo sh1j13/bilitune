@@ -48,11 +48,10 @@ pub enum View {
 }
 
 impl View {
-    pub const ALL: [View; 6] = [
+    pub const ALL: [View; 5] = [
         View::Discover,
         View::Search,
         View::Library,
-        View::Queue,
         View::Lyrics,
         View::Settings,
     ];
@@ -75,10 +74,10 @@ impl View {
             View::Discover => '1',
             View::Search => '2',
             View::Library => '3',
-            View::Queue => '4',
-            View::Lyrics => '5',
-            View::Settings => '6',
-            View::Account => '7',
+            View::Lyrics => '4',
+            View::Settings => '5',
+            View::Account => '6',
+            View::Queue => 'o',
             View::Pages => 'P',
         }
     }
@@ -534,6 +533,7 @@ pub struct App {
     pub lyrics_view_open: bool,
     pub fullscreen_visualizer: bool,
     pub help_open: bool,
+    pub queue_modal_open: bool,
     pub qr_modal: Option<QrModalState>,
     pub qr_request_id: u64,
     pub sms_modal: Option<SmsModalState>,
@@ -638,6 +638,7 @@ impl App {
             lyrics_view_open: false,
             fullscreen_visualizer: false,
             help_open: false,
+            queue_modal_open: false,
             qr_modal: None,
             qr_request_id: 0,
             sms_modal: None,
@@ -1541,6 +1542,10 @@ impl App {
             return Action::None;
         }
 
+        if self.queue_modal_open {
+            return self.handle_queue_modal_key(key);
+        }
+
         if self.fullscreen_visualizer {
             return self.handle_fullscreen_key(key);
         }
@@ -1565,10 +1570,14 @@ impl App {
             KeyCode::Char('1') => self.switch_view(View::Discover),
             KeyCode::Char('2') => self.switch_view(View::Search),
             KeyCode::Char('3') => self.switch_view(View::Library),
-            KeyCode::Char('4') => self.switch_view(View::Queue),
-            KeyCode::Char('5') => self.switch_view(View::Lyrics),
-            KeyCode::Char('6') => self.switch_view(View::Settings),
-            KeyCode::Char('7') => self.switch_view(View::Account),
+            KeyCode::Char('4') => self.switch_view(View::Lyrics),
+            KeyCode::Char('5') => self.switch_view(View::Settings),
+            KeyCode::Char('6') => self.switch_view(View::Account),
+            KeyCode::Char('o') => {
+                self.queue_modal_open = !self.queue_modal_open;
+                clamp_selection(&mut self.queue_selected, self.queue.len());
+                Action::None
+            }
             KeyCode::Tab => self.switch_view(self.view.next()),
             KeyCode::BackTab => self.switch_view(self.view.prev()),
             KeyCode::Esc => {
@@ -2112,6 +2121,70 @@ impl App {
             }
             _ => Action::None,
         }
+    }
+
+    fn handle_queue_modal_key(&mut self, key: KeyEvent) -> Action {
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('o') => {
+                self.queue_modal_open = false;
+                Action::None
+            }
+            KeyCode::Char('j') | KeyCode::Down => {
+                step_index(&mut self.queue_selected, self.queue.len(), 1);
+                Action::None
+            }
+            KeyCode::Char('k') | KeyCode::Up => {
+                step_index(&mut self.queue_selected, self.queue.len(), -1);
+                Action::None
+            }
+            KeyCode::Enter => self
+                .queue
+                .get(self.queue_selected)
+                .cloned()
+                .map(Action::PlayTrack)
+                .unwrap_or(Action::None),
+            KeyCode::Char('d') | KeyCode::Delete => {
+                if self.queue.is_empty() {
+                    Action::None
+                } else {
+                    Action::RemoveFromQueue(self.queue_selected)
+                }
+            }
+            KeyCode::Char('J') => self.move_queue_item_in_list(1),
+            KeyCode::Char('K') => self.move_queue_item_in_list(-1),
+            KeyCode::Char('C') => {
+                if self.queue.is_empty() {
+                    Action::None
+                } else {
+                    Action::ClearQueue
+                }
+            }
+            KeyCode::Char('s') => self.cycle_play_mode(),
+            KeyCode::Char(' ') => Action::PlayPause,
+            KeyCode::Char('n') => Action::Next,
+            KeyCode::Char('p') => Action::Previous,
+            _ => Action::None,
+        }
+    }
+
+    fn move_queue_item_in_list(&mut self, delta: isize) -> Action {
+        if self.queue.len() < 2 {
+            return Action::None;
+        }
+        let from = self.queue_selected;
+        let to = if delta < 0 {
+            if from == 0 {
+                return Action::None;
+            }
+            from - 1
+        } else {
+            if from + 1 >= self.queue.len() {
+                return Action::None;
+            }
+            from + 1
+        };
+        self.queue_selected = to;
+        Action::MoveQueueItem { from, to }
     }
 
     fn handle_add_to_playlist_modal_key(&mut self, key: KeyEvent) -> Action {
@@ -3269,6 +3342,57 @@ impl App {
             return Action::None;
         }
 
+        if self.queue_modal_open {
+            match mouse.kind {
+                MouseEventKind::ScrollDown => {
+                    step_index(&mut self.queue_selected, self.queue.len(), 1);
+                }
+                MouseEventKind::ScrollUp => {
+                    step_index(&mut self.queue_selected, self.queue.len(), -1);
+                }
+                MouseEventKind::Down(MouseButton::Left) => {
+                    let popup = crate::ui::queue_modal_rect(area);
+                    if !rect_contains(popup, mouse.column, mouse.row) {
+                        self.queue_modal_open = false;
+                        return Action::None;
+                    }
+                    let list_rect = crate::ui::queue_modal_list_rect(popup);
+                    if rect_contains(list_rect, mouse.column, mouse.row) && !self.queue.is_empty() {
+                        let stride: usize = if list_rect.height >= 6 { 3 } else { 1 };
+                        let vis_items = (list_rect.height as usize / stride).max(1);
+                        let scroll = if self.queue_selected >= vis_items {
+                            self.queue_selected + 1 - vis_items
+                        } else {
+                            0
+                        };
+                        let vis_row = (mouse.row - list_rect.y) as usize;
+                        let row = (vis_row / stride) + scroll;
+                        if row < self.queue.len() {
+                            self.queue_selected = row;
+                            let now = Instant::now();
+                            let is_double = matches!(
+                                self.last_click,
+                                Some((prev_time, ClickTarget::ListRow, prev_row))
+                                    if prev_row == row && now.duration_since(prev_time) <= DOUBLE_CLICK_WINDOW
+                            );
+                            if is_double {
+                                self.last_click = None;
+                                return self
+                                    .queue
+                                    .get(row)
+                                    .cloned()
+                                    .map(Action::PlayTrack)
+                                    .unwrap_or(Action::None);
+                            }
+                            self.last_click = Some((now, ClickTarget::ListRow, row));
+                        }
+                    }
+                }
+                _ => {}
+            }
+            return Action::None;
+        }
+
         let regions = compute_layout(area, self);
         let x = mouse.column;
         let y = mouse.row;
@@ -3345,6 +3469,13 @@ impl App {
                 if let Some(r) = regions.ctrl_mute {
                     if rect_contains(r, x, y) {
                         return self.toggle_mute();
+                    }
+                }
+                if let Some(r) = regions.ctrl_queue {
+                    if rect_contains(r, x, y) {
+                        self.queue_modal_open = !self.queue_modal_open;
+                        clamp_selection(&mut self.queue_selected, self.queue.len());
+                        return Action::None;
                     }
                 }
                 if let Some(r) = regions.ctrl_like {
@@ -4397,7 +4528,7 @@ mod tests {
         assert_eq!(app.discover_tab, DiscoverTab::RegionRcmd);
 
         assert_eq!(
-            app.handle_key(KeyEvent::new(KeyCode::Char('6'), KeyModifiers::NONE)),
+            app.handle_key(KeyEvent::new(KeyCode::Char('5'), KeyModifiers::NONE)),
             Action::None
         );
         assert_eq!(app.view, View::Settings);
@@ -4413,15 +4544,28 @@ mod tests {
         );
         assert_eq!(app.library_tab, LibraryTab::Collections);
         assert_eq!(
-            app.handle_key(KeyEvent::new(KeyCode::Char('5'), KeyModifiers::NONE)),
+            app.handle_key(KeyEvent::new(KeyCode::Char('4'), KeyModifiers::NONE)),
             Action::None
         );
         assert_eq!(app.view, View::Lyrics);
         assert_eq!(
-            app.handle_key(KeyEvent::new(KeyCode::Char('7'), KeyModifiers::NONE)),
+            app.handle_key(KeyEvent::new(KeyCode::Char('6'), KeyModifiers::NONE)),
             Action::None
         );
         assert_eq!(app.view, View::Account);
+
+        // `o` toggles the floating queue popup from any view, and `Esc` closes it.
+        assert!(!app.queue_modal_open);
+        assert_eq!(
+            app.handle_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE)),
+            Action::None
+        );
+        assert!(app.queue_modal_open);
+        assert_eq!(
+            app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
+            Action::None
+        );
+        assert!(!app.queue_modal_open);
     }
 
     #[test]
@@ -4538,14 +4682,13 @@ mod tests {
     #[test]
     fn six_item_sidebar_library_subtabs_and_contextual_pages_esc_return() {
         let mut app = App::new(AppConfig::default());
-        assert_eq!(View::ALL.len(), 6);
+        assert_eq!(View::ALL.len(), 5);
         assert_eq!(app.view, View::Discover);
 
-        // Tab cycles through the 6 primary top-bar views.
+        // Tab cycles through the 5 primary top-bar views.
         let expected_cycle = [
             View::Search,
             View::Library,
-            View::Queue,
             View::Lyrics,
             View::Settings,
             View::Discover,

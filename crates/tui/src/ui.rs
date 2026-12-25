@@ -45,6 +45,7 @@ pub struct LayoutRegions {
     pub ctrl_play: Option<Rect>,
     pub ctrl_next: Option<Rect>,
     pub ctrl_mute: Option<Rect>,
+    pub ctrl_queue: Option<Rect>,
     pub ctrl_like: Option<Rect>,
     pub panel_header: Option<Rect>,
     pub search_input: Option<Rect>,
@@ -361,22 +362,30 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
                 }
 
                 // Centered control button hitboxes on row 1 of controls area:
-                // [ ⇄ ] │ ◀◀ [ ❚❚ ] ▶▶ │ 󰕾 ▮▮▮▮▮▮▮▮▯▯ 100%
+                // [ ⇄ ] │ ◀◀ [ ❚❚ ] ▶▶ │ 󰕾 ▮▮▮▮▮▮▮▮▯▯ 100% │ 󰲸
                 let ctrl = cchunks[2];
                 let cy = ctrl.y + if ctrl.height >= 2 { 1 } else { 0 };
-                let show_vol = ctrl.width >= 44;
+                let show_vol = ctrl.width >= 48;
+                let show_queue = ctrl.width >= 26;
                 let mode_w = Line::from(format!(" {} ", play_mode_icon(app.playback.play_mode)))
                     .width() as u16;
+                let queue_w = Line::from(" \u{f0cb8} ").width() as u16;
                 let vol_w: u16 = if show_vol { 20 } else { 0 };
-                let total_w = mode_w + 3 + 4 + 1 + 4 + 1 + 4 + vol_w;
+                let queue_part_w: u16 = if show_queue { 3 + queue_w } else { 0 };
+                let total_w = mode_w + 3 + 4 + 1 + 4 + 1 + 4 + vol_w + queue_part_w;
                 let sx = ctrl.x + ctrl.width.saturating_sub(total_w) / 2;
                 regions.ctrl_mode = Some(Rect::new(sx, cy, mode_w, 1));
                 let px = sx + mode_w + 3;
                 regions.ctrl_prev = Some(Rect::new(px, cy, 4, 1));
                 regions.ctrl_play = Some(Rect::new(px + 5, cy, 4, 1));
                 regions.ctrl_next = Some(Rect::new(px + 10, cy, 4, 1));
+                let mut cx = px + 14;
                 if show_vol {
-                    regions.ctrl_mute = Some(Rect::new(px + 17, cy, 17, 1));
+                    regions.ctrl_mute = Some(Rect::new(cx + 3, cy, 17, 1));
+                    cx += 20;
+                }
+                if show_queue {
+                    regions.ctrl_queue = Some(Rect::new(cx + 3, cy, queue_w, 1));
                 }
             } else if padded.height >= 2 {
                 regions.home_deck = Some(padded);
@@ -671,7 +680,8 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
                 )
             };
             let vol_w = Line::from(vol_str.as_str()).width() as u16;
-            let right_w = 6 + 2 + mode_w + 2 + vol_w; // "-00:00" + "  " + mode + "  " + vol
+            let queue_w = Line::from(" \u{f0cb8} ").width() as u16;
+            let right_w = 6 + 2 + mode_w + 2 + vol_w + 2 + queue_w; // "-00:00" + "  " + mode + "  " + vol + "  " + queue
             let sx = ft_inner.x + 1 + 6;
             let sw = ft_inner.width.saturating_sub(2 + 6 + 1 + right_w);
             if sw >= 6 {
@@ -679,8 +689,10 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
                 let rx = sx + sw + 1;
                 let mode_x = rx + 6 + 2;
                 let vol_x = mode_x + mode_w + 2;
+                let queue_x = vol_x + vol_w + 2;
                 regions.ctrl_mode = Some(Rect::new(mode_x, ft_inner.y, mode_w, 1));
                 regions.ctrl_mute = Some(Rect::new(vol_x, ft_inner.y, vol_w, 1));
+                regions.ctrl_queue = Some(Rect::new(queue_x, ft_inner.y, queue_w, 1));
             }
         }
     }
@@ -782,6 +794,8 @@ pub fn render(frame: &mut Frame<'_>, app: &mut App) {
         render_add_to_playlist_modal(frame, area, modal, app, &colors);
     } else if let Some(qr) = &app.qr_modal {
         render_qr_modal(frame, area, qr, &colors);
+    } else if app.queue_modal_open {
+        render_queue_modal(frame, area, app, &colors);
     } else if app.help_open {
         render_help_overlay(frame, area, &colors);
     }
@@ -2160,7 +2174,8 @@ fn render_home_dashboard(
                 PlaybackStatus::Playing => " ❚❚ ",
                 _ => "  ▶ ",
             };
-            let show_vol = padded.width >= 44;
+            let show_vol = padded.width >= 48;
+            let show_queue = padded.width >= 26;
             let mut spans = vec![
                 Span::styled(
                     format!(" {mode_icon} "),
@@ -2203,6 +2218,18 @@ fn render_home_dashboard(
                         Style::default().fg(colors.text_secondary),
                     ));
                 }
+            }
+            if show_queue {
+                spans.push(Span::styled(" │ ", Style::default().fg(colors.border)));
+                let q_style = if app.queue_modal_open {
+                    Style::default()
+                        .fg(colors.active_fg)
+                        .bg(colors.active_bg)
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(colors.text_secondary)
+                };
+                spans.push(Span::styled(" \u{f0cb8} ", q_style));
             }
             frame.render_widget(
                 Paragraph::new(Line::from(spans)).alignment(Alignment::Center),
@@ -4268,10 +4295,10 @@ fn context_shortcut_footer(app: &App) -> &'static str {
                 }
             }
         },
-        View::Queue => "[回车]播放 [d]移除 [J/K]排序 [C]清空 [s]模式 [5]歌词 [?]帮助",
-        View::Lyrics => "[↑/↓]选句 [回车]跳转播放 [t]翻译 [[/]]偏移±200ms [c]主题 [空格]播/停 [?]帮助",
-        View::Account => "[u]扫码登录 [S]短信登录 [L]退出登录 [Esc]返回 [?]帮助",
-        View::Settings => "[j/k]选择 [←/→/回车]修改 [c]切主题 [?]帮助",
+        View::Queue => "[回车]播放 [d]移除 [J/K]排序 [C]清空 [s]模式 [4]歌词 [?]帮助",
+        View::Lyrics => "[↑/↓]选句 [回车]跳转播放 [t]翻译 [[/]]偏移±200ms [o]播放列表 [c]主题 [?]帮助",
+        View::Account => "[u]扫码登录 [S]短信登录 [L]退出登录 [o]播放列表 [Esc]返回 [?]帮助",
+        View::Settings => "[j/k]选择 [←/→/回车]修改 [o]播放列表 [c]切主题 [?]帮助",
         View::Pages => "[回车]从此处播分集 [A]从头播全部分集 [r]刷新 [Esc]返回",
     }
 }
@@ -4334,6 +4361,14 @@ fn render_prototype_footer(
                 )
             };
             if rx < padded.x + padded.width {
+                let q_style = if app.queue_modal_open {
+                    Style::default()
+                        .fg(colors.active_fg)
+                        .bg(colors.active_bg)
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(colors.text_secondary)
+                };
                 let right_line = Line::from(vec![
                     Span::styled(remain, Style::default().fg(colors.text_muted)),
                     Span::raw("  "),
@@ -4353,6 +4388,8 @@ fn render_prototype_footer(
                             colors.accent
                         }),
                     ),
+                    Span::raw("  "),
+                    Span::styled(" \u{f0cb8} ", q_style),
                 ]);
                 frame.render_widget(
                     Paragraph::new(right_line),
@@ -4372,7 +4409,7 @@ fn render_prototype_footer(
         .unwrap_or_else(|| "暂无播放曲目".into());
 
     let keys_hint = if app.view == View::Discover {
-        "[空格]播放/暂停 [←/→]快进/退 [n/p]切歌 [/]搜索 [V]切唱机 [c]主题 [?]帮助"
+        "[空格]播放/暂停 [n/p]切歌 [o]播放列表 [/]搜索 [V]切唱机 [c]主题 [?]帮助"
     } else {
         context_shortcut_footer(app)
     };
@@ -5228,6 +5265,120 @@ fn render_add_to_playlist_modal(
     );
 }
 
+pub fn queue_modal_rect(area: Rect) -> Rect {
+    let w = ((area.width as u32 * 64) / 100)
+        .clamp(44, 84)
+        .min(area.width.saturating_sub(2) as u32) as u16;
+    let h = ((area.height as u32 * 72) / 100)
+        .clamp(12, 32)
+        .min(area.height.saturating_sub(2) as u32) as u16;
+    centered_rect(area, w, h)
+}
+
+pub fn queue_modal_list_rect(popup: Rect) -> Rect {
+    let inner = Block::default().borders(Borders::ALL).inner(popup);
+    let padded = if inner.width > 2 {
+        Rect::new(inner.x + 1, inner.y, inner.width - 2, inner.height)
+    } else {
+        inner
+    };
+    if padded.height >= 4 {
+        // Reserve 1 top breathing/header row + 1 bottom shortcut footer row.
+        Rect::new(
+            padded.x,
+            padded.y + 1,
+            padded.width,
+            padded.height.saturating_sub(2),
+        )
+    } else {
+        padded
+    }
+}
+
+fn render_queue_modal(frame: &mut Frame<'_>, area: Rect, app: &App, colors: &ThemeColors) {
+    let popup = queue_modal_rect(area);
+    let list_rect = queue_modal_list_rect(popup);
+    frame.render_widget(Clear, popup);
+
+    let surface_style = if colors.native_ansi {
+        Style::default()
+    } else {
+        Style::default().bg(colors.surface)
+    };
+    let title = format!(" \u{f0cb8} 播放列表 · 共 {} 首 ", app.queue.len());
+    let mode_badge = format!(
+        " {} {} · [Esc] 关闭 ",
+        play_mode_icon(app.playback.play_mode),
+        crate::app::play_mode_label(app.playback.play_mode)
+    );
+    let block = Block::default()
+        .title(Span::styled(
+            title,
+            Style::default()
+                .fg(colors.accent)
+                .add_modifier(Modifier::BOLD),
+        ))
+        .title_top(
+            Line::from(Span::styled(
+                mode_badge,
+                Style::default().fg(colors.text_muted),
+            ))
+            .right_aligned(),
+        )
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(colors.border_focused))
+        .style(surface_style);
+    let inner = block.inner(popup);
+    frame.render_widget(block, popup);
+
+    if list_rect.height == 0 || list_rect.width < 10 {
+        return;
+    }
+
+    if app.queue.is_empty() {
+        frame.render_widget(
+            Paragraph::new(" 播放列表为空，可在首页、搜索或音乐库按回车播放曲目。")
+                .style(Style::default().fg(colors.text_muted)),
+            list_rect,
+        );
+    } else {
+        let stride = if list_rect.height >= 6 { 3 } else { 1 };
+        let vis_items = (list_rect.height as usize / stride).max(1);
+        let sel = app.queue_selected.min(app.queue.len().saturating_sub(1));
+        let scroll = if sel >= vis_items {
+            sel + 1 - vis_items
+        } else {
+            0
+        };
+        render_track_table(
+            frame,
+            None,
+            list_rect,
+            scroll,
+            &app.queue,
+            Some(sel),
+            app.current_index,
+            app,
+            colors,
+        );
+    }
+
+    if inner.height >= 4 {
+        let footer_y = inner.y + inner.height - 1;
+        let footer_rect = Rect::new(list_rect.x, footer_y, list_rect.width, 1);
+        let hint = "[回车]播放 [d]移除 [J/K]排序 [C]清空 [s]模式 [空格]播/停 [Esc/o]关闭";
+        frame.render_widget(
+            Paragraph::new(Line::from(Span::styled(
+                truncate_to_width(hint, footer_rect.width as usize),
+                Style::default().fg(colors.text_muted),
+            )))
+            .alignment(Alignment::Center),
+            footer_rect,
+        );
+    }
+}
+
 fn help_section_line(title: &str, colors: &ThemeColors) -> Line<'static> {
     Line::from(Span::styled(
         format!(" {title}"),
@@ -5321,8 +5472,9 @@ fn render_help_overlay(frame: &mut Frame<'_>, area: Rect, colors: &ThemeColors) 
             help_entry_line("m / s", "静音 / 切换播放模式", kw, lw, colors),
             Line::from(""),
             help_section_line("页面导航", colors),
-            help_entry_line("1 - 6", "切换主页面（发现～设置）", kw, lw, colors),
-            help_entry_line("Tab/S-Tab", "循环切换侧栏页面", kw, lw, colors),
+            help_entry_line("1 - 5", "切换主页面（首页～设置）", kw, lw, colors),
+            help_entry_line("o", "弹出 / 关闭播放列表", kw, lw, colors),
+            help_entry_line("Tab/S-Tab", "循环切换顶部页面", kw, lw, colors),
             help_entry_line("[ / ]", "切换子页签（歌词页偏移）", kw, lw, colors),
             help_entry_line("< / >", "列表上一页 / 下一页", kw, lw, colors),
             help_entry_line("/", "聚焦搜索输入框", kw, lw, colors),
@@ -5360,7 +5512,7 @@ fn render_help_overlay(frame: &mut Frame<'_>, area: Rect, colors: &ThemeColors) 
             help_entry_line("← / → / +/-", "快退快进 5 秒 / 音量 ±5%", kw, w, colors),
             help_entry_line("m / s", "静音 / 切换播放模式", kw, w, colors),
             help_section_line("页面导航", colors),
-            help_entry_line("1 - 6 / Tab", "切换发现/搜索/资料库/队列/账号/设置", kw, w, colors),
+            help_entry_line("1 - 5 / o", "切换首页～设置 / 弹出播放列表", kw, w, colors),
             help_entry_line("[ / ] / < / >", "切子页签（歌词偏移）/ 翻页", kw, w, colors),
             help_entry_line("/ / q / Q", "搜索 / 隐入后台 / 退出服务", kw, w, colors),
             help_section_line("列表与歌单", colors),
@@ -5516,7 +5668,7 @@ mod tests {
         assert!(wide.home_left.is_some());
         assert!(wide.home_center.is_some());
         assert!(wide.home_right.is_some());
-        assert_eq!(wide.sidebar_items.len(), 6);
+        assert_eq!(wide.sidebar_items.len(), 5);
         assert!(wide.account_pill.is_some());
 
         // Showing a toast must render inline inside top_bar without shifting main_panel.
@@ -5545,13 +5697,45 @@ mod tests {
         assert!(compact.contains("[1首页]"));
         assert!(compact.contains("[2搜索]"));
         assert!(compact.contains("[3音乐库]"));
-        assert!(compact.contains("[4播放队列]"));
-        assert!(compact.contains("[5歌词]"));
-        assert!(compact.contains("[6设置]"));
+        assert!(!compact.contains("[4播放队列]"));
+        assert!(compact.contains("[4歌词]"));
+        assert!(compact.contains("[5设置]"));
         assert!(compact.contains("正在播放"));
         assert!(compact.contains("小电视"));
         assert!(compact.contains("16-BIT"));
         assert!(compact.contains("歌词"));
+    }
+
+    #[test]
+    fn queue_modal_renders_popup_list_and_control_button() {
+        let mut app = App::new(AppConfig::default());
+        let t1 = sample_track("BV1q1", "1", "晴天", "周杰伦", 265);
+        let t2 = sample_track("BV1q2", "2", "夜曲", "周杰伦", 226);
+        app.queue = vec![t1.clone(), t2];
+        app.current_index = Some(0);
+        app.playback.current_track = Some(t1);
+
+        let regions = compute_layout(Rect::new(0, 0, 120, 30), &app);
+        assert!(regions.ctrl_queue.is_some(), "home should expose queue button hitbox");
+
+        app.queue_modal_open = true;
+        let backend = TestBackend::new(120, 30);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|f| render(f, &mut app)).unwrap();
+
+        let content: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        let compact: String = content.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(content.contains('\u{f0cb8}'));
+        assert!(compact.contains("播放列表·共2首"));
+        assert!(compact.contains("晴天"));
+        assert!(compact.contains("夜曲"));
+        assert!(compact.contains("[Esc/o]关闭"));
     }
 
     #[test]
@@ -5714,7 +5898,8 @@ mod tests {
             assert!(compact.contains(section), "missing help section {section}");
         }
         assert!(compact.contains("n/p"));
-        assert!(compact.contains("1-6"));
+        assert!(compact.contains("1-5"));
+        assert!(compact.contains("播放列表"));
         assert!(compact.contains("新建歌单"));
         assert!(compact.contains("收藏合集"));
         assert!(content.contains('╭') && content.contains('╯'));
