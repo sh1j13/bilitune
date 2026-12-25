@@ -126,13 +126,8 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
 
     let mut constraints = Vec::new();
     let mut banner_idx = None;
-    let mut toast_idx = None;
     if !app.connected {
         banner_idx = Some(constraints.len());
-        constraints.push(Constraint::Length(1));
-    }
-    if app.toast.is_some() {
-        toast_idx = Some(constraints.len());
         constraints.push(Constraint::Length(1));
     }
     let top_idx = constraints.len();
@@ -156,9 +151,6 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
 
     if let Some(i) = banner_idx {
         regions.banner = Some(vchunks[i]);
-    }
-    if let Some(i) = toast_idx {
-        regions.toast = Some(vchunks[i]);
     }
     let top_bar = vchunks[top_idx];
     let body = vchunks[body_idx];
@@ -214,6 +206,24 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
                     .sidebar_items
                     .push((Rect::new(cur_x, nav_y, w, 1), v));
                 cur_x = cur_x.saturating_add(w + 1);
+            }
+        }
+
+        // Place toast inline inside the empty gap between the last nav tab and the account pill
+        // so showing/hiding notifications never shifts or shrinks the vertical layout.
+        if app.toast.is_some() {
+            let gap_start = cur_x.saturating_add(1);
+            let gap_end = nav_limit_x.saturating_sub(1);
+            if gap_end > gap_start + 8 {
+                regions.toast = Some(Rect::new(gap_start, nav_y, gap_end - gap_start, 1));
+            } else {
+                let half = top_bar.width / 2;
+                regions.toast = Some(Rect::new(
+                    top_bar.x + half,
+                    nav_y,
+                    top_bar.width.saturating_sub(half),
+                    1,
+                ));
             }
         }
     }
@@ -720,11 +730,10 @@ pub fn render(frame: &mut Frame<'_>, app: &mut App) {
         render_reconnect_banner(frame, banner_area, &colors);
     }
 
+    render_top_bar(frame, &regions, app, &colors);
     if let (Some(toast_area), Some(toast)) = (regions.toast, &app.toast) {
         render_toast(frame, toast_area, toast, &colors);
     }
-
-    render_top_bar(frame, &regions, app, &colors);
     render_main_panel(frame, &regions, app, &colors);
     render_prototype_footer(frame, &regions, app, &colors);
 
@@ -835,18 +844,28 @@ fn render_toast(
     toast: &crate::app::Toast,
     colors: &ThemeColors,
 ) {
+    if area.width < 4 || area.height == 0 {
+        return;
+    }
     let bg = if toast.is_error {
         colors.error
     } else {
-        colors.surface
+        colors.active_bg
     };
     let fg = if toast.is_error {
         Color::Black
     } else {
         colors.accent
     };
-    let line = Paragraph::new(format!(" {} ", toast.message)).style(Style::default().bg(bg).fg(fg));
-    frame.render_widget(line, area);
+    let text = format!(
+        " {} ",
+        truncate_to_width(&toast.message, area.width.saturating_sub(2) as usize)
+    );
+    let line = Line::from(Span::styled(
+        text,
+        Style::default().bg(bg).fg(fg).add_modifier(Modifier::BOLD),
+    ));
+    frame.render_widget(Paragraph::new(line).alignment(Alignment::Right), area);
 }
 
 fn render_lyrics_view(
@@ -4994,6 +5013,17 @@ mod tests {
         assert!(wide.home_right.is_some());
         assert_eq!(wide.sidebar_items.len(), 6);
         assert!(wide.account_pill.is_some());
+
+        // Showing a toast must render inline inside top_bar without shifting main_panel.
+        let mut with_toast = App::new(AppConfig::default());
+        with_toast.set_toast("已加入我喜欢的：向阳而生", false);
+        let wide_toast = compute_layout(Rect::new(0, 0, 140, 30), &with_toast);
+        let wide_plain = compute_layout(Rect::new(0, 0, 140, 30), &app);
+        assert_eq!(wide_toast.top_bar, wide_plain.top_bar);
+        assert_eq!(wide_toast.main_panel, wide_plain.main_panel);
+        let tr = wide_toast.toast.expect("toast rect should be placed inline");
+        assert_eq!(tr.y, wide_toast.top_bar.y);
+        assert!(tr.x + tr.width <= wide_toast.account_pill.unwrap().x);
     }
 
     #[test]
