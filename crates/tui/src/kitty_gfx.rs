@@ -1,0 +1,373 @@
+use std::io::{self, Write};
+use std::path::Path;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64_STD;
+use bilimusic_core::models::{DeckStyle, PlaybackStatus, ThemePreset};
+use flate2::Compression;
+use flate2::write::ZlibEncoder;
+use ratatui::layout::Rect;
+use ratatui::style::Color;
+
+use crate::app::{App, View};
+use crate::cover_art::render_cover_rounded_rect_rgb24;
+use crate::pixel_deck::{
+    DECK_ASPECT_RATIO, KITTY_OUT_H, KITTY_OUT_W, render_pixel_deck_kitty_rgb24,
+};
+use crate::ui::compute_layout;
+use crate::visualizer::theme_colors;
+
+const COVER_IMAGE_ID: u32 = 1;
+const DECK_IMAGE_ID: u32 = 2;
+const CHUNK_SIZE: usize = 4096;
+const COVER_BASE_H_PX: f32 = 220.0;
+
+/// Detect whether the active terminal supports the Kitty Graphics Protocol
+/// (Kitty, Ghostty, WezTerm).
+pub fn is_kitty_graphics_supported() -> bool {
+    if std::env::var_os("KITTY_WINDOW_ID").is_some() {
+        return true;
+    }
+    if let Ok(term) = std::env::var("TERM") {
+        let lower = term.to_ascii_lowercase();
+        if lower.contains("kitty") || lower.contains("ghostty") {
+            return true;
+        }
+    }
+    if let Ok(prog) = std::env::var("TERM_PROGRAM") {
+        let lower = prog.to_ascii_lowercase();
+        if lower.contains("kitty") || lower.contains("ghostty") || lower.contains("wezterm") {
+            return true;
+        }
+    }
+    false
+}
+
+/// Transmit and display an RGB24 image at `area` using Kitty Graphics Protocol (`o=z` zlib).
+/// Replaces any existing image with `image_id` in-place (`C=1,q=2`) with zero cursor movement.
+pub fn write_kitty_rgb_image(
+    out: &mut impl Write,
+    image_id: u32,
+    area: Rect,
+    width: u32,
+    height: u32,
+    rgb: &[u8],
+) -> io::Result<()> {
+    if area.width == 0 || area.height == 0 || width == 0 || height == 0 || rgb.is_empty() {
+        return Ok(());
+    }
+
+    let mut encoder = ZlibEncoder::new(Vec::with_capacity(rgb.len() / 4), Compression::fast());
+    encoder.write_all(rgb)?;
+    let compressed = encoder.finish()?;
+    let b64 = BASE64_STD.encode(&compressed);
+
+    // Move cursor to 1-based top-left cell of target placement area.
+    write!(out, "\x1b[{};{}H", area.y + 1, area.x + 1)?;
+
+    let bytes = b64.as_bytes();
+    let total = bytes.len();
+    let mut offset = 0usize;
+    let mut first = true;
+    while offset < total {
+        let end = (offset + CHUNK_SIZE).min(total);
+        let more = if end < total { 1 } else { 0 };
+        let chunk = std::str::from_utf8(&bytes[offset..end]).unwrap_or("");
+        if first {
+            write!(
+                out,
+                "\x1b_Ga=T,f=24,o=z,s={width},v={height},c={},r={},i={image_id},C=1,q=2,m={more};{chunk}\x1b\\",
+                area.width, area.height
+            )?;
+            first = false;
+        } else {
+            write!(out, "\x1b_Gm={more};{chunk}\x1b\\")?;
+        }
+        offset = end;
+    }
+    Ok(())
+}
+
+pub fn delete_kitty_image(out: &mut impl Write, image_id: u32) -> io::Result<()> {
+    write!(out, "\x1b_Ga=d,d=I,i={image_id},q=2\x1b\\")
+}
+
+pub fn clear_all_kitty_images(out: &mut impl Write) -> io::Result<()> {
+    write!(out, "\x1b_Ga=d,d=a,q=2\x1b\\")
+}
+
+/// Query the terminal's actual physical cell aspect ratio (`cell_width_px / cell_height_px`)
+/// via `TIOCGWINSZ` so Kitty placements never stretch or squish album covers or circles.
+pub fn detect_cell_aspect() -> f32 {
+    if let Ok(ws) = crossterm::terminal::window_size() {
+        if ws.columns > 0 && ws.rows > 0 && ws.width > 0 && ws.height > 0 {
+            let cw = ws.width as f32 / ws.columns as f32;
+            let ch = ws.height as f32 / ws.rows as f32;
+            let ratio = cw / ch;
+            if (0.25..=1.2).contains(&ratio) {
+                return ratio;
+            }
+        }
+    }
+    0.48
+}
+
+/// Compute a centered sub-rect inside `area` preserving visual aspect ratio `aspect_w_over_h`
+/// using the exact physical cell ratio `cell_w_over_h`.
+pub fn fit_centered_rect_with_cell_aspect(
+    area: Rect,
+    aspect_w_over_h: f32,
+    cell_w_over_h: f32,
+) -> Rect {
+    if area.width < 4 || area.height < 2 {
+        return area;
+    }
+    let cell_ratio = cell_w_over_h.clamp(0.25, 1.2);
+    let max_vis_w = area.width as f32 * cell_ratio;
+    let max_vis_h = area.height as f32;
+
+    let (vis_w, vis_h) = if max_vis_w / max_vis_h > aspect_w_over_h {
+        (max_vis_h * aspect_w_over_h, max_vis_h)
+    } else {
+        (max_vis_w, max_vis_w / aspect_w_over_h)
+    };
+
+    let cols = (vis_w / cell_ratio).round().clamp(4.0, area.width as f32) as u16;
+    let rows = vis_h.round().clamp(2.0, area.height as f32) as u16;
+    let x = area.x + area.width.saturating_sub(cols) / 2;
+    let y = area.y + area.height.saturating_sub(rows) / 2;
+    Rect::new(x, y, cols, rows)
+}
+
+/// Compute a centered sub-rect inside `area` preserving visual aspect ratio `aspect_w_over_h`
+/// (assuming standard 1:2 monospace cell aspect ratio, where 2 columns ≈ 1 row visually).
+pub fn fit_centered_rect(area: Rect, aspect_w_over_h: f32) -> Rect {
+    fit_centered_rect_with_cell_aspect(area, aspect_w_over_h, 0.5)
+}
+
+fn color_to_rgb_bytes(color: Color) -> [u8; 3] {
+    match color {
+        Color::Rgb(r, g, b) => [r, g, b],
+        Color::Black => [16, 18, 24],
+        Color::DarkGray => [48, 52, 64],
+        _ => [24, 28, 38],
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CoverCacheKey {
+    path: String,
+    rect: Rect,
+    out_w: u32,
+    out_h: u32,
+    theme: ThemePreset,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DeckCacheKey {
+    style: DeckStyle,
+    step: u32,
+    playing: bool,
+    rect: Rect,
+    theme: ThemePreset,
+}
+
+/// Manages Kitty Graphics Protocol overlays on the Home dashboard:
+/// 1. Left-panel rounded mini album cover (`COVER_IMAGE_ID = 1`)
+/// 2. Center-panel 16-bit animated game pixel deck (`DECK_IMAGE_ID = 2`)
+#[derive(Debug)]
+pub struct KittyOverlayManager {
+    enabled: bool,
+    cover_visible: bool,
+    deck_visible: bool,
+    last_cover: Option<CoverCacheKey>,
+    last_deck: Option<DeckCacheKey>,
+}
+
+impl KittyOverlayManager {
+    pub fn new(enabled: bool) -> Self {
+        Self {
+            enabled,
+            cover_visible: false,
+            deck_visible: false,
+            last_cover: None,
+            last_deck: None,
+        }
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    pub fn clear(&mut self, out: &mut impl Write) -> io::Result<()> {
+        if !self.enabled {
+            return Ok(());
+        }
+        if self.cover_visible || self.deck_visible {
+            clear_all_kitty_images(out)?;
+            out.flush()?;
+            self.cover_visible = false;
+            self.deck_visible = false;
+            self.last_cover = None;
+            self.last_deck = None;
+        }
+        Ok(())
+    }
+
+    /// Synchronize Kitty graphics overlays after `terminal.draw(...)`.
+    pub fn sync(
+        &mut self,
+        out: &mut impl Write,
+        app: &mut App,
+        terminal_area: Rect,
+    ) -> io::Result<()> {
+        if !self.enabled {
+            return Ok(());
+        }
+
+        let obstructed = app.help_open
+            || app.qr_modal.is_some()
+            || app.sms_modal.is_some()
+            || app.new_playlist_modal.is_some()
+            || app.add_to_playlist_modal.is_some()
+            || app.fullscreen_visualizer
+            || app.lyrics_view_open
+            || app.view != View::Discover;
+
+        if obstructed {
+            return self.clear(out);
+        }
+
+        let regions = compute_layout(terminal_area, app);
+        let theme = app.active_palette();
+        let cell_aspect = detect_cell_aspect();
+        let mut flushed = false;
+
+        // 1. Left-panel rounded album cover (Image ID 1) — center-cropped to exact physical cell aspect
+        if let (Some(cover_rect), Some(path)) = (regions.home_cover, app.cover_path.clone()) {
+            let phys_aspect = (cover_rect.width as f32 * cell_aspect)
+                / (cover_rect.height.max(1) as f32);
+            let out_h = COVER_BASE_H_PX as u32;
+            let out_w = (COVER_BASE_H_PX * phys_aspect)
+                .round()
+                .clamp(64.0, 480.0) as u32;
+            let key = CoverCacheKey {
+                path: path.clone(),
+                rect: cover_rect,
+                out_w,
+                out_h,
+                theme,
+            };
+            if self.last_cover.as_ref() != Some(&key) {
+                if let Some(cached) = app.cover_art.get_or_load(Path::new(&path)).cloned() {
+                    let colors = theme_colors(theme);
+                    let bg_rgb = color_to_rgb_bytes(colors.surface);
+                    let rgb = render_cover_rounded_rect_rgb24(
+                        cached.image.as_ref(),
+                        out_w,
+                        out_h,
+                        18.0,
+                        bg_rgb,
+                    );
+                    write_kitty_rgb_image(
+                        out,
+                        COVER_IMAGE_ID,
+                        cover_rect,
+                        out_w,
+                        out_h,
+                        &rgb,
+                    )?;
+                    self.cover_visible = true;
+                    self.last_cover = Some(key);
+                    flushed = true;
+                } else if self.cover_visible {
+                    delete_kitty_image(out, COVER_IMAGE_ID)?;
+                    self.cover_visible = false;
+                    self.last_cover = None;
+                    flushed = true;
+                }
+            }
+        } else if self.cover_visible {
+            delete_kitty_image(out, COVER_IMAGE_ID)?;
+            self.cover_visible = false;
+            self.last_cover = None;
+            flushed = true;
+        }
+
+        // 2. Center-panel 16-bit game pixel deck: Vinyl / Cassette / CD (Image ID 2)
+        if let Some(deck_slot) = regions.home_deck {
+            if deck_slot.width >= 8 && deck_slot.height >= 4 {
+                let fit =
+                    fit_centered_rect_with_cell_aspect(deck_slot, DECK_ASPECT_RATIO, cell_aspect);
+                let playing = app.playback.status == PlaybackStatus::Playing;
+                let key = DeckCacheKey {
+                    style: app.deck_style,
+                    step: app.deck_step,
+                    playing,
+                    rect: fit,
+                    theme,
+                };
+                if self.last_deck.as_ref() != Some(&key) {
+                    let rgb = render_pixel_deck_kitty_rgb24(
+                        app.deck_style,
+                        theme,
+                        app.deck_step,
+                        playing,
+                    );
+                    write_kitty_rgb_image(
+                        out,
+                        DECK_IMAGE_ID,
+                        fit,
+                        KITTY_OUT_W,
+                        KITTY_OUT_H,
+                        &rgb,
+                    )?;
+                    self.deck_visible = true;
+                    self.last_deck = Some(key);
+                    flushed = true;
+                }
+            } else if self.deck_visible {
+                delete_kitty_image(out, DECK_IMAGE_ID)?;
+                self.deck_visible = false;
+                self.last_deck = None;
+                flushed = true;
+            }
+        } else if self.deck_visible {
+            delete_kitty_image(out, DECK_IMAGE_ID)?;
+            self.deck_visible = false;
+            self.last_deck = None;
+            flushed = true;
+        }
+
+        if flushed {
+            out.flush()?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn write_kitty_rgb_image_emits_valid_zlib_apc_sequence() {
+        let rgb = vec![128u8; 16 * 16 * 3];
+        let mut out = Vec::new();
+        write_kitty_rgb_image(&mut out, 2, Rect::new(5, 3, 20, 10), 16, 16, &rgb).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.starts_with("\x1b[4;6H"));
+        assert!(text.contains("\x1b_Ga=T,f=24,o=z,s=16,v=16,c=20,r=10,i=2,C=1,q=2,m=0;"));
+        assert!(text.ends_with("\x1b\\"));
+    }
+
+    #[test]
+    fn fit_centered_rect_preserves_square_aspect_in_wide_area() {
+        let area = Rect::new(10, 5, 60, 15);
+        let fit = fit_centered_rect(area, 1.0);
+        assert_eq!(fit.height, 15);
+        assert_eq!(fit.width, 30);
+        assert_eq!(fit.x, 10 + 15);
+        assert_eq!(fit.y, 5);
+    }
+}

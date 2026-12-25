@@ -1,0 +1,12 @@
+[Unit]
+Description=BiliMusic Background Audio Daemon
+PartOf=graphical-session.target
+After=pipewire.service
+
+[Service]
+ExecStart=%h/.local/bin/bilimusicd
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target
