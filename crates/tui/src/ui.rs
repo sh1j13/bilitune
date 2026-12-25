@@ -32,6 +32,7 @@ pub struct LayoutRegions {
     pub banner: Option<Rect>,
     pub toast: Option<Rect>,
     pub top_bar: Rect,
+    pub brand_logo: Option<Rect>,
     pub account_pill: Option<Rect>,
     pub sidebar_items: Vec<(Rect, View)>,
     pub main_panel: Rect,
@@ -170,11 +171,11 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
     regions.transport = transport;
     regions.main_panel = body;
 
-    // Top navigation bar hitboxes: brand + 6 tabs + right account pill.
+    // Top navigation bar hitboxes: mini TV logo + BILI MUSIC + 5 tabs + right account pill.
     if top_bar.height >= 1 && top_bar.width >= 30 {
         let nav_y = top_bar.y;
-        let show_subtitle = top_bar.width >= 116;
-        let brand_w: u16 = if show_subtitle { 29 } else { 14 };
+        let brand_w: u16 = 16;
+        regions.brand_logo = Some(Rect::new(top_bar.x + 1, nav_y, 2, 1));
         let compact_tabs = top_bar.width < 92;
 
         let acc_text = if app.auth_status.logged_in {
@@ -1531,20 +1532,21 @@ fn render_top_bar(
     frame.render_widget(block, area);
 
     let nav_y = area.y;
-    let show_subtitle = area.width >= 116;
-    let brand_w: u16 = if show_subtitle { 29 } else { 14 };
-    let mut brand_spans = vec![Span::styled(
-        " ♫ 哔哩音乐",
-        Style::default()
-            .fg(colors.accent)
-            .add_modifier(Modifier::BOLD),
-    )];
-    if show_subtitle {
-        brand_spans.push(Span::styled(
-            "  BILIBILI MUSIC",
-            Style::default().fg(colors.text_muted),
-        ));
-    }
+    let brand_w: u16 = 16;
+    let brand_prefix = if app.kitty_graphics {
+        "    "
+    } else {
+        " \u{f07f4}  "
+    };
+    let brand_spans = vec![
+        Span::styled(brand_prefix, Style::default().fg(colors.accent)),
+        Span::styled(
+            "BILI MUSIC",
+            Style::default()
+                .fg(colors.accent)
+                .add_modifier(Modifier::BOLD),
+        ),
+    ];
     frame.render_widget(
         Paragraph::new(Line::from(brand_spans)),
         Rect::new(area.x, nav_y, brand_w.min(area.width), 1),
@@ -5693,7 +5695,9 @@ mod tests {
         let buf = terminal.backend().buffer();
         let content: String = buf.content().iter().map(|c| c.symbol()).collect();
         let compact: String = content.chars().filter(|c| !c.is_whitespace()).collect();
-        assert!(compact.contains("哔哩音乐"));
+        assert!(compact.contains("BILIMUSIC"));
+        assert!(!compact.contains("BILIBILIMUSIC"));
+        assert!(!compact.contains("哔哩音乐"));
         assert!(compact.contains("[1首页]"));
         assert!(compact.contains("[2搜索]"));
         assert!(compact.contains("[3音乐库]"));

@@ -1551,6 +1551,80 @@ pub fn render_pixel_deck_kitty_rgb24(
     cv.upscale_nearest_rgb24(KITTY_PIXEL_SCALE)
 }
 
+/// Render a crisp `18 × 18` logical pixel-art BiliTv mini-logo (4× nearest-neighbor upscaled to
+/// `72 × 72` RGBA32 with transparent background) for the top-left `BILI MUSIC` brand slot in Kitty.
+pub fn render_bili_tv_logo_kitty_rgba32(theme: ThemePreset) -> (u32, u32, Vec<u8>) {
+    const W: usize = 18;
+    const H: usize = 18;
+    const SCALE: usize = 4;
+    const GRID: [&str; H] = [
+        "...YY........YY...",
+        "...YY........YY...",
+        ".....P......P.....",
+        "......P....P......",
+        "..OOOOOOOOOOOOOO..",
+        ".OHHHHHHHHHHHHHHO.",
+        ".OPOOOOOOOOOOOOPO.",
+        ".OPOWWWWWWWWWWOPO.",
+        ".OPOWWOOWWOOWWOPO.",
+        ".OPOWOOWWWWOOWOPO.",
+        ".OPOWBBWOOOWBBOPO.",
+        ".OPOWWWWOOOWWWOPO.",
+        ".OPOOOOOOOOOOOOPO.",
+        ".OPPPPPPPPPPPPGPO.",
+        ".OLLOOOOOOOOOOLLO.",
+        "..OOOOOOOOOOOOOO..",
+        "....OOO....OOO....",
+        "....OOO....OOO....",
+    ];
+
+    let p = PixelPalette::from_theme(theme);
+    let body = p.accent;
+    let body_hi = p.accent_hi;
+    let body_lo = p.accent_lo;
+    let screen = [242, 246, 255];
+    let blush = [255, 148, 178];
+    let tip = p.warm;
+    let led = p.led_on;
+    let out = p.outline;
+
+    let out_w = W * SCALE;
+    let out_h = H * SCALE;
+    let mut rgba = vec![0u8; out_w * out_h * 4];
+
+    for (ly, row) in GRID.iter().enumerate() {
+        for (lx, ch) in row.chars().enumerate() {
+            let color = match ch {
+                'O' => Some(out),
+                'P' => Some(body),
+                'H' => Some(body_hi),
+                'L' => Some(body_lo),
+                'W' => Some(screen),
+                'B' => Some(blush),
+                'Y' => Some(tip),
+                'G' => Some(led),
+                _ => None,
+            };
+            let Some([r, g, b]) = color else {
+                continue;
+            };
+            for sy in 0..SCALE {
+                let py = ly * SCALE + sy;
+                for sx in 0..SCALE {
+                    let px = lx * SCALE + sx;
+                    let idx = (py * out_w + px) * 4;
+                    rgba[idx] = r;
+                    rgba[idx + 1] = g;
+                    rgba[idx + 2] = b;
+                    rgba[idx + 3] = 255;
+                }
+            }
+        }
+    }
+
+    (out_w as u32, out_h as u32, rgba)
+}
+
 /// Render the `768 × 448` (`4×` integer nearest-neighbor upscaled) RGBA32 buffer with transparent
 /// background for Kitty Graphics Protocol (`f=32`) so it blends seamlessly with every theme.
 pub fn render_pixel_deck_kitty_rgba32(
@@ -1648,5 +1722,16 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn bili_tv_mini_logo_renders_crisp_rgba32_with_transparent_corners() {
+        let (w, h, rgba) = render_bili_tv_logo_kitty_rgba32(ThemePreset::AppleRose);
+        assert_eq!((w, h), (72, 72));
+        assert_eq!(rgba.len(), (w * h * 4) as usize);
+        // Top-left corner must be transparent; center screen must be opaque.
+        assert_eq!(rgba[3], 0);
+        let center_idx = ((36 * w + 36) * 4) as usize;
+        assert_eq!(rgba[center_idx + 3], 255);
     }
 }

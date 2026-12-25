@@ -12,13 +12,15 @@ use ratatui::style::Color;
 use crate::app::{App, View};
 use crate::cover_art::render_cover_rounded_rect_rgb24;
 use crate::pixel_deck::{
-    DECK_ASPECT_RATIO, KITTY_OUT_H, KITTY_OUT_W, render_pixel_deck_kitty_rgba32,
+    DECK_ASPECT_RATIO, KITTY_OUT_H, KITTY_OUT_W, render_bili_tv_logo_kitty_rgba32,
+    render_pixel_deck_kitty_rgba32,
 };
-use crate::ui::compute_layout;
+use crate::ui::{MIN_HEIGHT, MIN_WIDTH, compute_layout};
 use crate::visualizer::theme_colors;
 
 const COVER_IMAGE_ID: u32 = 1;
 const DECK_IMAGE_ID: u32 = 2;
+const LOGO_IMAGE_ID: u32 = 3;
 const CHUNK_SIZE: usize = 4096;
 const COVER_BASE_H_PX: f32 = 220.0;
 
@@ -196,16 +198,19 @@ struct DeckCacheKey {
     theme: ThemePreset,
 }
 
-/// Manages Kitty Graphics Protocol overlays on the Home dashboard:
+/// Manages Kitty Graphics Protocol overlays:
 /// 1. Left-panel rounded mini album cover (`COVER_IMAGE_ID = 1`)
 /// 2. Center-panel 16-bit animated game pixel deck (`DECK_IMAGE_ID = 2`)
+/// 3. Top-bar pixel-art BiliTv mini-logo (`LOGO_IMAGE_ID = 3`)
 #[derive(Debug)]
 pub struct KittyOverlayManager {
     enabled: bool,
     cover_visible: bool,
     deck_visible: bool,
+    logo_visible: bool,
     last_cover: Option<CoverCacheKey>,
     last_deck: Option<DeckCacheKey>,
+    last_logo: Option<(Rect, ThemePreset)>,
 }
 
 impl KittyOverlayManager {
@@ -214,8 +219,10 @@ impl KittyOverlayManager {
             enabled,
             cover_visible: false,
             deck_visible: false,
+            logo_visible: false,
             last_cover: None,
             last_deck: None,
+            last_logo: None,
         }
     }
 
@@ -227,13 +234,15 @@ impl KittyOverlayManager {
         if !self.enabled {
             return Ok(());
         }
-        if self.cover_visible || self.deck_visible {
+        if self.cover_visible || self.deck_visible || self.logo_visible {
             clear_all_kitty_images(out)?;
             out.flush()?;
             self.cover_visible = false;
             self.deck_visible = false;
+            self.logo_visible = false;
             self.last_cover = None;
             self.last_deck = None;
+            self.last_logo = None;
         }
         Ok(())
     }
@@ -249,18 +258,11 @@ impl KittyOverlayManager {
             return Ok(());
         }
 
-        let obstructed = app.help_open
-            || app.queue_modal_open
-            || app.qr_modal.is_some()
-            || app.sms_modal.is_some()
-            || app.new_playlist_modal.is_some()
-            || app.rename_playlist_modal.is_some()
-            || app.add_to_playlist_modal.is_some()
-            || app.fullscreen_visualizer
+        if app.fullscreen_visualizer
             || app.lyrics_view_open
-            || !matches!(app.view, View::Discover | View::Settings);
-
-        if obstructed {
+            || terminal_area.width < MIN_WIDTH
+            || terminal_area.height < MIN_HEIGHT
+        {
             return self.clear(out);
         }
 
@@ -268,6 +270,51 @@ impl KittyOverlayManager {
         let theme = app.active_palette();
         let cell_aspect = detect_cell_aspect();
         let mut flushed = false;
+
+        // 0. Top-bar pixel-art BiliTv mini-logo (Image ID 3) — visible on all main views
+        if let Some(logo_rect) = regions.brand_logo {
+            let key = (logo_rect, theme);
+            if self.last_logo != Some(key) {
+                let (lw, lh, rgba) = render_bili_tv_logo_kitty_rgba32(theme);
+                write_kitty_rgba_image(out, LOGO_IMAGE_ID, logo_rect, lw, lh, &rgba)?;
+                self.logo_visible = true;
+                self.last_logo = Some(key);
+                flushed = true;
+            }
+        } else if self.logo_visible {
+            delete_kitty_image(out, LOGO_IMAGE_ID)?;
+            self.logo_visible = false;
+            self.last_logo = None;
+            flushed = true;
+        }
+
+        let obstructed = app.help_open
+            || app.queue_modal_open
+            || app.qr_modal.is_some()
+            || app.sms_modal.is_some()
+            || app.new_playlist_modal.is_some()
+            || app.rename_playlist_modal.is_some()
+            || app.add_to_playlist_modal.is_some()
+            || !matches!(app.view, View::Discover | View::Settings);
+
+        if obstructed {
+            if self.cover_visible {
+                delete_kitty_image(out, COVER_IMAGE_ID)?;
+                self.cover_visible = false;
+                self.last_cover = None;
+                flushed = true;
+            }
+            if self.deck_visible {
+                delete_kitty_image(out, DECK_IMAGE_ID)?;
+                self.deck_visible = false;
+                self.last_deck = None;
+                flushed = true;
+            }
+            if flushed {
+                out.flush()?;
+            }
+            return Ok(());
+        }
 
         // 1. Left-panel rounded album cover (Image ID 1) — center-cropped to exact physical cell aspect
         if let (Some(cover_rect), Some(path)) = (regions.home_cover, app.cover_path.clone()) {
