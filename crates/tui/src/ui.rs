@@ -649,9 +649,9 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
                             ])
                             .split(body_area);
                         regions.account_left = Some(h[0]);
-                        // Snug 1:1 visual square avatar slot inside the compact 10×4 corner-bracket frame
-                        if h[0].width >= 26 && h[0].height >= 24 {
-                            regions.account_avatar = Some(Rect::new(h[0].x + 3, h[0].y + 2, 8, 4));
+                        // Full 4-row-tall 1:1 visual square avatar inside the snug 12×4 corner-bracket frame
+                        if h[0].width >= 28 && h[0].height >= 24 {
+                            regions.account_avatar = Some(Rect::new(h[0].x + 3, h[0].y + 2, 10, 4));
                         }
                         h[2]
                     } else if body_area.height >= 12 {
@@ -4329,43 +4329,43 @@ fn render_account_view(
             let acc_inner = acc_block.inner(lchunks[0]);
             frame.render_widget(acc_block, lchunks[0]);
 
-            if acc_inner.width >= 22 && acc_inner.height >= 5 {
-                // Compact 1:1 square corner-bracketed avatar box (10 cols × 4 rows)
+            if acc_inner.width >= 24 && acc_inner.height >= 5 {
+                // Full 4-row-tall 1:1 square corner-bracketed avatar box (12 cols × 4 rows, aligned with the 4 info lines)
                 let bx = acc_inner.x + 1;
                 let by = acc_inner.y + 1;
                 frame.render_widget(
                     Paragraph::new(Line::from(vec![
                         Span::styled("┌", Style::default().fg(colors.border)),
-                        Span::raw("        "),
+                        Span::raw("          "),
                         Span::styled("┐", Style::default().fg(colors.border)),
                     ])),
-                    Rect::new(bx, by, 10.min(acc_inner.width), 1),
+                    Rect::new(bx, by, 12.min(acc_inner.width), 1),
                 );
                 if !app.kitty_graphics {
                     let fallback = vec![
-                        Line::from(Span::styled("  ╭──╮  ", Style::default().fg(colors.accent_alt))),
-                        Line::from(Span::styled(" ▐•  •▌ ", Style::default().fg(colors.accent))),
-                        Line::from(Span::styled(" ▐ ╰╯ ▌ ", Style::default().fg(colors.accent))),
-                        Line::from(Span::styled("  ▀▀▀▀  ", Style::default().fg(colors.accent_alt))),
+                        Line::from(Span::styled("   ╭──╮   ", Style::default().fg(colors.accent_alt))),
+                        Line::from(Span::styled("  ▐•  •▌  ", Style::default().fg(colors.accent))),
+                        Line::from(Span::styled("  ▐ ╰╯ ▌  ", Style::default().fg(colors.accent))),
+                        Line::from(Span::styled("   ▀▀▀▀   ", Style::default().fg(colors.accent_alt))),
                     ];
                     frame.render_widget(
                         Paragraph::new(fallback),
-                        Rect::new(bx + 1, by, 8.min(acc_inner.width.saturating_sub(2)), 4),
+                        Rect::new(bx + 1, by, 10.min(acc_inner.width.saturating_sub(2)), 4),
                     );
                 }
                 if acc_inner.height >= 5 {
                     frame.render_widget(
                         Paragraph::new(Line::from(vec![
                             Span::styled("└", Style::default().fg(colors.border)),
-                            Span::raw("        "),
+                            Span::raw("          "),
                             Span::styled("┘", Style::default().fg(colors.border)),
                         ])),
-                        Rect::new(bx, by + 3, 10.min(acc_inner.width), 1),
+                        Rect::new(bx, by + 3, 12.min(acc_inner.width), 1),
                     );
                 }
 
-                // Right info next to compact square avatar
-                let ix = bx + 12;
+                // Right info next to full-height square avatar
+                let ix = bx + 14;
                 let iw = (acc_inner.x + acc_inner.width).saturating_sub(ix);
                 if iw >= 8 {
                     let mut info_lines = Vec::new();
