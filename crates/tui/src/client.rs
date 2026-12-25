@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 
 use bilimusic_core::config::AppConfig;
 use bilimusic_core::models::{
-    AuthStatus, FavFolder, LyricsDocument, PageInfo, PlayMode, PlaybackState, Playlist,
-    QrLoginInfo, QrPollStatus, Track, VisualizerFrame as VisualizerFrameModel,
+    AuthStatus, BiliCollection, FavFolder, LyricsDocument, PageInfo, PlayMode, PlaybackState,
+    Playlist, QrLoginInfo, QrPollStatus, Track, VisualizerFrame as VisualizerFrameModel,
 };
 use futures_lite::StreamExt;
 use serde::{Deserialize, Serialize};
@@ -73,6 +73,7 @@ pub trait Control1 {
     fn get_config(&self) -> zbus::Result<String>;
     fn update_config(&self, config_json: &str) -> zbus::Result<()>;
     fn play_track(&self, track_json: &str) -> zbus::Result<()>;
+    fn play_tracks(&self, tracks_json: &str, start_index: u32) -> zbus::Result<()>;
     fn play_pause(&self) -> zbus::Result<()>;
     fn next(&self) -> zbus::Result<()>;
     fn previous(&self) -> zbus::Result<()>;
@@ -84,6 +85,7 @@ pub trait Control1 {
     fn move_queue_item(&self, from: u32, to: u32) -> zbus::Result<()>;
     fn clear_queue(&self) -> zbus::Result<()>;
     fn search(&self, keyword: &str, page: u32, page_size: u32) -> zbus::Result<String>;
+    fn search_collections(&self, keyword: &str, page: u32) -> zbus::Result<String>;
     fn get_video_details(&self, bvid: &str) -> zbus::Result<String>;
     fn get_toplist(&self) -> zbus::Result<String>;
     fn get_region_rcmd(&self, page: u32, count: u32) -> zbus::Result<String>;
@@ -353,6 +355,16 @@ impl DaemonClient {
             .map_err(|err| format!("播放曲目失败：{err}"))
     }
 
+    pub async fn play_tracks(&self, tracks: &[Track], start_index: usize) -> Result<(), String> {
+        let json =
+            serde_json::to_string(tracks).map_err(|err| format!("序列化合集曲目失败：{err}"))?;
+        let idx = u32::try_from(start_index).unwrap_or(0);
+        self.proxy
+            .play_tracks(&json, idx)
+            .await
+            .map_err(|err| format!("播放合集失败：{err}"))
+    }
+
     pub async fn play_pause(&self) -> Result<(), String> {
         self.proxy
             .play_pause()
@@ -437,6 +449,19 @@ impl DaemonClient {
             .await
             .map_err(|err| format!("搜索失败：{err}"))?;
         serde_json::from_str(&json).map_err(|err| format!("搜索结果解析失败：{err}"))
+    }
+
+    pub async fn search_collections(
+        &self,
+        keyword: &str,
+        page: u32,
+    ) -> Result<Vec<BiliCollection>, String> {
+        let json = self
+            .proxy
+            .search_collections(keyword, page)
+            .await
+            .map_err(|err| format!("搜索合集失败：{err}"))?;
+        serde_json::from_str(&json).map_err(|err| format!("合集数据解析失败：{err}"))
     }
 
     pub async fn get_video_details(&self, bvid: &str) -> Result<VideoDetails, String> {

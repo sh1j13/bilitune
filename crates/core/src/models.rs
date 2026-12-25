@@ -40,6 +40,32 @@ pub struct Track {
     pub part_title: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CollectionKind {
+    UgcSeason,
+    MultiP,
+}
+
+impl CollectionKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            CollectionKind::UgcSeason => "UP主合集",
+            CollectionKind::MultiP => "多P歌单",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BiliCollection {
+    pub id: String,
+    pub kind: CollectionKind,
+    pub title: String,
+    pub owner: Artist,
+    pub cover_url: String,
+    pub tracks: Vec<Track>,
+}
+
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
 )]

@@ -180,6 +180,16 @@ impl Control1 {
             .map_err(map_bili_error)
     }
 
+    async fn play_tracks(&self, tracks_json: &str, start_index: u32) -> fdo::Result<()> {
+        let tracks: Vec<Track> = from_json(tracks_json, "Vec<Track>")?;
+        self.player
+            .lock()
+            .await
+            .play_tracks(tracks, start_index as usize)
+            .await
+            .map_err(map_bili_error)
+    }
+
     async fn play_pause(&self) -> fdo::Result<()> {
         self.player
             .lock()
@@ -276,6 +286,15 @@ impl Control1 {
             .map_err(map_bili_error)?;
         results.truncate(limit);
         to_json(&results)
+    }
+
+    async fn search_collections(&self, keyword: &str, page: u32) -> fdo::Result<String> {
+        let collections = self
+            .resolver
+            .search_collections(keyword, page.max(1))
+            .await
+            .map_err(map_bili_error)?;
+        to_json(&collections)
     }
 
     async fn get_video_details(&self, bvid: &str) -> fdo::Result<String> {

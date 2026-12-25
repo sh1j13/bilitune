@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 use bilimusic_core::cache::cover_cache_path;
 use bilimusic_core::config::{AppConfig, XdgPaths};
 use bilimusic_core::models::{
-    AudioQuality, AuthStatus, DeckStyle, FavFolder, LyricsDocument, PageInfo, PlayMode,
-    PlaybackState, PlaybackStatus, Playlist, QrLoginInfo, QrPollStatus, Track, TrackId,
+    AudioQuality, AuthStatus, BiliCollection, DeckStyle, FavFolder, LyricsDocument, PageInfo,
+    PlayMode, PlaybackState, PlaybackStatus, Playlist, QrLoginInfo, QrPollStatus, Track, TrackId,
 };
 use bilimusic_core::storage::LIKED_PLAYLIST_ID;
 use crossterm::event::{
@@ -318,6 +318,10 @@ pub enum Action {
     Detach,
     QuitDaemon,
     PlayTrack(Track),
+    PlayTracks {
+        tracks: Vec<Track>,
+        start_index: usize,
+    },
     PlayPause,
     Next,
     Previous,
@@ -330,6 +334,7 @@ pub enum Action {
     MoveQueueItem { from: usize, to: usize },
     ClearQueue,
     Search { keyword: String, page: u32 },
+    SearchCollections { keyword: String, page: u32 },
     LoadVideoDetails(String),
     LoadToplist,
     LoadRegionRcmd { page: u32 },
@@ -427,6 +432,10 @@ pub struct App {
     pub search_page: u32,
     pub search_results: Vec<Track>,
     pub search_selected: usize,
+    pub search_collections: Vec<BiliCollection>,
+    pub search_collection_selected: usize,
+    pub search_active_collection: Option<BiliCollection>,
+    pub search_collection_track_selected: usize,
     pub search_empty_selected: usize,
     pub search_local_selected: usize,
     pub search_loading: bool,
@@ -535,6 +544,10 @@ impl App {
             search_page: 1,
             search_results: Vec::new(),
             search_selected: 0,
+            search_collections: Vec::new(),
+            search_collection_selected: 0,
+            search_active_collection: None,
+            search_collection_track_selected: 0,
             search_empty_selected: 0,
             search_local_selected: 0,
             search_loading: false,
@@ -587,7 +600,7 @@ impl App {
 
     pub fn search_showing_hot_tracks(&self) -> bool {
         self.view == View::Search
-            && self.search_tab != SearchTab::Local
+            && self.search_tab == SearchTab::Video
             && self.search_results.is_empty()
             && !self.search_loading
             && !self.toplist_tracks.is_empty()
@@ -631,6 +644,9 @@ impl App {
         }
         self.search_tab = tab;
         self.search_selected = 0;
+        self.search_collection_selected = 0;
+        self.search_active_collection = None;
+        self.search_collection_track_selected = 0;
         self.search_local_selected = 0;
         if tab == SearchTab::Local {
             self.search_loading = false;
@@ -792,6 +808,32 @@ impl App {
                 self.search_selected = 0;
                 if count == 0 {
                     self.set_toast("未找到相关结果", false);
+                }
+            }
+            Err(err) => {
+                self.set_toast(err, true);
+            }
+        }
+    }
+
+    pub fn apply_search_collections(
+        &mut self,
+        req_id: u64,
+        res: Result<Vec<BiliCollection>, String>,
+    ) {
+        if req_id != self.search_request_id {
+            return;
+        }
+        self.search_loading = false;
+        match res {
+            Ok(cols) => {
+                let count = cols.len();
+                self.search_collections = cols;
+                self.search_collection_selected = 0;
+                self.search_active_collection = None;
+                self.search_collection_track_selected = 0;
+                if count == 0 {
+                    self.set_toast("未找到包含该歌曲的 UP 主合集", false);
                 }
             }
             Err(err) => {
@@ -1328,6 +1370,13 @@ impl App {
                             self.prev_view
                         };
                         return self.switch_view(back);
+                    }
+                    View::Search
+                        if self.search_tab == SearchTab::Playlist
+                            && self.search_active_collection.is_some() =>
+                    {
+                        self.search_active_collection = None;
+                        self.search_collection_track_selected = 0;
                     }
                     View::Library
                         if self.library_tab == LibraryTab::Favorites
@@ -2019,22 +2068,20 @@ impl App {
             self.search_local_selected = 0;
             return Action::None;
         }
-        let keyword = if self.search_tab == SearchTab::Playlist
-            && !raw.starts_with("BV1")
-            && !raw.contains("歌单")
-            && !raw.contains("合集")
-            && !raw.contains("循环")
-            && !raw.contains("串烧")
-        {
-            format!("{raw} 歌单")
-        } else {
-            raw
-        };
         self.search_request_id = self.search_request_id.wrapping_add(1);
         self.search_loading = true;
-        Action::Search {
-            keyword,
-            page: self.search_page,
+        if self.search_tab == SearchTab::Playlist {
+            self.search_active_collection = None;
+            self.search_collection_track_selected = 0;
+            Action::SearchCollections {
+                keyword: raw,
+                page: self.search_page,
+            }
+        } else {
+            Action::Search {
+                keyword: raw,
+                page: self.search_page,
+            }
         }
     }
 
@@ -2059,6 +2106,20 @@ impl App {
                 if self.search_tab == SearchTab::Local {
                     let len = self.local_search_matches().len();
                     step_index(&mut self.search_local_selected, len, delta);
+                } else if self.search_tab == SearchTab::Playlist {
+                    if let Some(col) = &self.search_active_collection {
+                        step_index(
+                            &mut self.search_collection_track_selected,
+                            col.tracks.len(),
+                            delta,
+                        );
+                    } else {
+                        step_index(
+                            &mut self.search_collection_selected,
+                            self.search_collections.len(),
+                            delta,
+                        );
+                    }
                 } else if self.search_showing_hot_tracks() {
                     step_index(
                         &mut self.search_empty_selected,
@@ -2126,6 +2187,16 @@ impl App {
                     self.local_search_matches()
                         .get(self.search_local_selected)
                         .map(|(t, _)| t.clone())
+                } else if self.search_tab == SearchTab::Playlist {
+                    if let Some(col) = &self.search_active_collection {
+                        col.tracks
+                            .get(self.search_collection_track_selected)
+                            .cloned()
+                    } else {
+                        self.search_collections
+                            .get(self.search_collection_selected)
+                            .and_then(|c| c.tracks.first().cloned())
+                    }
                 } else if self.search_showing_hot_tracks() {
                     self.toplist_tracks.get(self.search_empty_selected).cloned()
                 } else {
@@ -2352,6 +2423,27 @@ impl App {
                         .get(self.search_local_selected)
                         .map(|(t, _)| Action::PlayTrack(t.clone()))
                         .unwrap_or(Action::None)
+                } else if self.search_tab == SearchTab::Playlist {
+                    if let Some(col) = &self.search_active_collection {
+                        if col.tracks.is_empty() {
+                            Action::None
+                        } else {
+                            Action::PlayTracks {
+                                tracks: col.tracks.clone(),
+                                start_index: self
+                                    .search_collection_track_selected
+                                    .min(col.tracks.len() - 1),
+                            }
+                        }
+                    } else if let Some(col) =
+                        self.search_collections.get(self.search_collection_selected).cloned()
+                    {
+                        self.search_active_collection = Some(col);
+                        self.search_collection_track_selected = 0;
+                        Action::None
+                    } else {
+                        Action::None
+                    }
                 } else if self.search_showing_hot_tracks() {
                     self.toplist_tracks
                         .get(self.search_empty_selected)
@@ -2463,6 +2555,16 @@ impl App {
     fn enqueue_selected(&mut self) -> Action {
         match self.view {
             View::Queue | View::Account | View::Settings | View::Lyrics => Action::None,
+            View::Search
+                if self.search_tab == SearchTab::Playlist
+                    && self.search_active_collection.is_none() =>
+            {
+                self.search_collections
+                    .get(self.search_collection_selected)
+                    .filter(|c| !c.tracks.is_empty())
+                    .map(|c| Action::EnqueueMany(c.tracks.clone()))
+                    .unwrap_or(Action::None)
+            }
             View::Library
                 if self.library_tab == LibraryTab::Favorites
                     && self.fav_active_folder.is_none() =>
@@ -2483,6 +2585,24 @@ impl App {
     }
 
     fn enqueue_all_current(&mut self) -> Action {
+        if self.view == View::Search && self.search_tab == SearchTab::Playlist {
+            if let Some(col) = &self.search_active_collection {
+                return if col.tracks.is_empty() {
+                    Action::None
+                } else {
+                    Action::EnqueueMany(col.tracks.clone())
+                };
+            }
+            return self
+                .search_collections
+                .get(self.search_collection_selected)
+                .filter(|c| !c.tracks.is_empty())
+                .map(|c| Action::PlayTracks {
+                    tracks: c.tracks.clone(),
+                    start_index: 0,
+                })
+                .unwrap_or(Action::None);
+        }
         let tracks = match self.view {
             View::Pages => {
                 let Some(base) = self.multip_track.as_ref() else {
@@ -2819,6 +2939,12 @@ impl App {
             View::Search => {
                 if self.search_tab == SearchTab::Local {
                     self.local_search_matches().len()
+                } else if self.search_tab == SearchTab::Playlist {
+                    if let Some(col) = &self.search_active_collection {
+                        col.tracks.len()
+                    } else {
+                        self.search_collections.len()
+                    }
                 } else if self.search_showing_hot_tracks() {
                     self.toplist_tracks.len()
                 } else {
@@ -2866,6 +2992,12 @@ impl App {
             View::Search => {
                 if self.search_tab == SearchTab::Local {
                     self.search_local_selected
+                } else if self.search_tab == SearchTab::Playlist {
+                    if self.search_active_collection.is_some() {
+                        self.search_collection_track_selected
+                    } else {
+                        self.search_collection_selected
+                    }
                 } else if self.search_showing_hot_tracks() {
                     self.search_empty_selected
                 } else {
@@ -2913,6 +3045,12 @@ impl App {
             View::Search => {
                 if self.search_tab == SearchTab::Local {
                     self.search_local_selected = idx;
+                } else if self.search_tab == SearchTab::Playlist {
+                    if self.search_active_collection.is_some() {
+                        self.search_collection_track_selected = idx;
+                    } else {
+                        self.search_collection_selected = idx;
+                    }
                 } else if self.search_showing_hot_tracks() {
                     self.search_empty_selected = idx;
                 } else {

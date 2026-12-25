@@ -16,8 +16,9 @@ use bilimusic_core::config::{AppConfig, XdgPaths};
 use bilimusic_core::error::{BiliError, Result};
 use bilimusic_core::lyrics::LyricsService;
 use bilimusic_core::models::{
-    AudioQuality, AuthStatus, FavFolder, LyricsDocument, PageInfo, PlayMode, PlaybackState,
-    PlaybackStatus, Playlist, QrLoginInfo, QrPollStatus, QueueSnapshot, Track, VisualizerFrame,
+    AudioQuality, AuthStatus, BiliCollection, FavFolder, LyricsDocument, PageInfo, PlayMode,
+    PlaybackState, PlaybackStatus, Playlist, QrLoginInfo, QrPollStatus, QueueSnapshot, Track,
+    VisualizerFrame,
 };
 use bilimusic_core::storage::LibraryStore;
 use tokio::sync::{Notify, broadcast, watch};
@@ -50,6 +51,9 @@ pub trait StreamResolver: Send + Sync {
         preferred: AudioQuality,
     ) -> Result<ResolvedStream>;
     async fn search(&self, keyword: &str, page: u32) -> Result<Vec<Track>>;
+    async fn search_collections(&self, _keyword: &str, _page: u32) -> Result<Vec<BiliCollection>> {
+        Ok(Vec::new())
+    }
     async fn video_details(&self, bvid: &str) -> Result<(Track, Vec<PageInfo>)>;
     async fn fetch_toplist(&self) -> Result<Vec<Track>>;
     async fn fetch_region_rcmd(&self, page: u32, count: u32) -> Result<Vec<Track>>;
@@ -76,6 +80,10 @@ impl StreamResolver for BiliApi {
 
     async fn search(&self, keyword: &str, page: u32) -> Result<Vec<Track>> {
         BiliApi::search(self, keyword, page).await
+    }
+
+    async fn search_collections(&self, keyword: &str, page: u32) -> Result<Vec<BiliCollection>> {
+        BiliApi::search_collections(self, keyword, page).await
     }
 
     async fn video_details(&self, bvid: &str) -> Result<(Track, Vec<PageInfo>)> {
@@ -1035,6 +1043,18 @@ impl PlayerService {
         });
         self.emit(DaemonEvent::LyricsChanged(None));
         self.emit(DaemonEvent::StateChanged(snapshot));
+    }
+
+    /// Replace the playback queue with `tracks` and immediately start playing at `start_index`.
+    pub async fn play_tracks(&mut self, tracks: Vec<Track>, start_index: usize) -> Result<()> {
+        if tracks.is_empty() {
+            return Err(BiliError::InvalidArgument(
+                "tracks must not be empty".into(),
+            ));
+        }
+        let target = start_index.min(tracks.len() - 1);
+        self.set_queue(tracks);
+        self.play_at(target).await
     }
 
     pub async fn play_pause(&mut self) -> Result<()> {

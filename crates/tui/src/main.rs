@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use bilimusic_core::config::AppConfig;
 use bilimusic_core::models::{
-    AuthStatus, FavFolder, LyricsDocument, PageInfo, Playlist, QrLoginInfo, QrPollStatus, Track,
-    TrackId,
+    AuthStatus, BiliCollection, FavFolder, LyricsDocument, PageInfo, Playlist, QrLoginInfo,
+    QrPollStatus, Track, TrackId,
 };
 use bilimusic_core::storage::LIKED_PLAYLIST_ID;
 use clap::{Parser, Subcommand};
@@ -67,6 +67,10 @@ enum AsyncResult {
     SearchDone {
         req_id: u64,
         res: Result<Vec<Track>, String>,
+    },
+    SearchCollectionsDone {
+        req_id: u64,
+        res: Result<Vec<BiliCollection>, String>,
     },
     VideoDetailsDone {
         res: Result<(Track, Vec<PageInfo>), String>,
@@ -446,6 +450,9 @@ async fn run_tui(multi: bool) -> Result<(), String> {
                     AsyncResult::SearchDone { req_id, res } => {
                         app.apply_search_results(req_id, res);
                     }
+                    AsyncResult::SearchCollectionsDone { req_id, res } => {
+                        app.apply_search_collections(req_id, res);
+                    }
                     AsyncResult::VideoDetailsDone { res } => {
                         app.apply_video_details(res);
                     }
@@ -617,6 +624,25 @@ fn dispatch_action(
                 }
             });
         }
+        Action::PlayTracks {
+            tracks,
+            start_index,
+        } => {
+            let count = tracks.len();
+            tokio::spawn(async move {
+                if let Err(err) = client.play_tracks(&tracks, start_index).await {
+                    let _ = tx.send(AsyncResult::Toast {
+                        message: err,
+                        is_error: true,
+                    });
+                } else {
+                    let _ = tx.send(AsyncResult::Toast {
+                        message: format!("开始播放合集（共 {count} 首）"),
+                        is_error: false,
+                    });
+                }
+            });
+        }
         Action::PlayPause => {
             tokio::spawn(async move {
                 if let Err(err) = client.play_pause().await {
@@ -748,6 +774,13 @@ fn dispatch_action(
             tokio::spawn(async move {
                 let res = client.search(&keyword, page, SEARCH_PAGE_SIZE).await;
                 let _ = tx.send(AsyncResult::SearchDone { req_id, res });
+            });
+        }
+        Action::SearchCollections { keyword, page } => {
+            let req_id = app.search_request_id;
+            tokio::spawn(async move {
+                let res = client.search_collections(&keyword, page).await;
+                let _ = tx.send(AsyncResult::SearchCollectionsDone { req_id, res });
             });
         }
         Action::LoadVideoDetails(bvid) => {

@@ -1,10 +1,11 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
 
 use crate::bili::client::{BiliClient, BiliHeaders};
 use crate::error::{BiliError, Result};
-use crate::models::{Artist, AudioQuality, PageInfo, Track, TrackId};
+use crate::models::{Artist, AudioQuality, BiliCollection, CollectionKind, PageInfo, Track, TrackId};
 
 pub const QUALITY_K64: u32 = 30216;
 pub const QUALITY_K132: u32 = 30232;
@@ -122,6 +123,80 @@ impl BiliApi {
             .await?;
         let data = BiliClient::extract_data(json)?;
         parse_video_details(&data, trimmed)
+    }
+
+    /// Search Bilibili UP主 collections (`ugc_season`) and multi-P playlist videos containing `keyword`.
+    pub async fn search_collections(
+        &self,
+        keyword: &str,
+        page: u32,
+    ) -> Result<Vec<BiliCollection>> {
+        let trimmed = keyword.trim();
+        if trimmed.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        // Direct BV lookup: inspect its ugc_season / multi-P directly.
+        let candidate_bvids: Vec<String> = if is_direct_bvid(trimmed) {
+            vec![trimmed.to_string()]
+        } else {
+            let tracks = self.search(trimmed, page).await?;
+            let mut seen_bvid = HashSet::new();
+            tracks
+                .into_iter()
+                .filter_map(|t| {
+                    let b = t.id.bvid.trim().to_string();
+                    if b.is_empty() || !seen_bvid.insert(b.clone()) {
+                        None
+                    } else {
+                        Some(b)
+                    }
+                })
+                .take(18)
+                .collect()
+        };
+
+        let mut collections: Vec<BiliCollection> = Vec::new();
+        let mut seen_ids: HashSet<String> = HashSet::new();
+
+        for chunk in candidate_bvids.chunks(6) {
+            let mut futs = Vec::with_capacity(chunk.len());
+            for bvid in chunk {
+                futs.push(self.fetch_view_collections(bvid));
+            }
+            // Drive up to 6 view requests concurrently without requiring tokio `rt` feature.
+            let results = join_up_to_six(futs).await;
+            for col in results.into_iter().flatten() {
+                if !col.tracks.is_empty() && seen_ids.insert(col.id.clone()) {
+                    collections.push(col);
+                }
+            }
+        }
+
+        collections.sort_by(|a, b| {
+            let rank = |k: CollectionKind| match k {
+                CollectionKind::UgcSeason => 0u8,
+                CollectionKind::MultiP => 1u8,
+            };
+            rank(a.kind)
+                .cmp(&rank(b.kind))
+                .then_with(|| b.tracks.len().cmp(&a.tracks.len()))
+        });
+        Ok(collections)
+    }
+
+    async fn fetch_view_collections(&self, bvid: &str) -> Vec<BiliCollection> {
+        let Ok(json) = self
+            .client
+            .get_json("/x/web-interface/view", &[("bvid", bvid)], false)
+            .await
+        else {
+            return Vec::new();
+        };
+        let Ok(data) = BiliClient::extract_data(json) else {
+            return Vec::new();
+        };
+        extract_collections_from_view(&data, bvid)
     }
 
     /// Resolve a playable audio stream via `/x/player/playurl` (`fnval=16`, `fourk=1`).
@@ -606,6 +681,198 @@ fn parse_video_details(data: &Value, fallback_bvid: &str) -> Result<(Track, Vec<
         part_title,
     };
     Ok((track, pages))
+}
+
+async fn join_up_to_six<F, T>(mut futs: Vec<F>) -> Vec<T>
+where
+    F: std::future::Future<Output = T>,
+{
+    match futs.len() {
+        0 => Vec::new(),
+        1 => vec![futs.remove(0).await],
+        2 => {
+            let f0 = futs.remove(0);
+            let f1 = futs.remove(0);
+            let (r0, r1) = tokio::join!(f0, f1);
+            vec![r0, r1]
+        }
+        3 => {
+            let f0 = futs.remove(0);
+            let f1 = futs.remove(0);
+            let f2 = futs.remove(0);
+            let (r0, r1, r2) = tokio::join!(f0, f1, f2);
+            vec![r0, r1, r2]
+        }
+        4 => {
+            let f0 = futs.remove(0);
+            let f1 = futs.remove(0);
+            let f2 = futs.remove(0);
+            let f3 = futs.remove(0);
+            let (r0, r1, r2, r3) = tokio::join!(f0, f1, f2, f3);
+            vec![r0, r1, r2, r3]
+        }
+        5 => {
+            let f0 = futs.remove(0);
+            let f1 = futs.remove(0);
+            let f2 = futs.remove(0);
+            let f3 = futs.remove(0);
+            let f4 = futs.remove(0);
+            let (r0, r1, r2, r3, r4) = tokio::join!(f0, f1, f2, f3, f4);
+            vec![r0, r1, r2, r3, r4]
+        }
+        _ => {
+            let f0 = futs.remove(0);
+            let f1 = futs.remove(0);
+            let f2 = futs.remove(0);
+            let f3 = futs.remove(0);
+            let f4 = futs.remove(0);
+            let f5 = futs.remove(0);
+            let (r0, r1, r2, r3, r4, r5) = tokio::join!(f0, f1, f2, f3, f4, f5);
+            vec![r0, r1, r2, r3, r4, r5]
+        }
+    }
+}
+
+/// Extract Bilibili UP主 `ugc_season` and/or multi-P (`pages.len() >= 2`) collections from a
+/// `/x/web-interface/view` `data` object.
+pub fn extract_collections_from_view(data: &Value, fallback_bvid: &str) -> Vec<BiliCollection> {
+    let mut out = Vec::new();
+    let owner_obj = data.get("owner");
+    let default_owner = Artist {
+        id: json_mid_to_option(owner_obj.and_then(|o| o.get("mid"))),
+        name: owner_obj
+            .and_then(|o| o.get("name"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string(),
+    };
+
+    if let Some(season) = data.get("ugc_season").and_then(Value::as_object) {
+        let season_id = json_id_to_string(season.get("id"));
+        let title = clean_search_title(
+            season
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or(""),
+        );
+        let cover_url = normalize_cover_url(
+            season
+                .get("cover")
+                .and_then(Value::as_str)
+                .or_else(|| data.get("pic").and_then(Value::as_str))
+                .unwrap_or(""),
+        );
+        let mut tracks = Vec::new();
+        if let Some(sections) = season.get("sections").and_then(Value::as_array) {
+            for sec in sections {
+                let Some(episodes) = sec.get("episodes").and_then(Value::as_array) else {
+                    continue;
+                };
+                for ep in episodes {
+                    let bvid = ep
+                        .get("bvid")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .unwrap_or("");
+                    if bvid.is_empty() {
+                        continue;
+                    }
+                    let cid = json_id_to_string(ep.get("cid"))
+                        .trim()
+                        .to_string();
+                    let ep_title = clean_search_title(
+                        ep.get("title")
+                            .and_then(Value::as_str)
+                            .or_else(|| ep.pointer("/arc/title").and_then(Value::as_str))
+                            .unwrap_or(""),
+                    );
+                    let duration_secs = parse_duration_secs(
+                        ep.pointer("/arc/duration")
+                            .or_else(|| ep.pointer("/page/duration")),
+                    );
+                    let pic = normalize_cover_url(
+                        ep.pointer("/arc/pic")
+                            .and_then(Value::as_str)
+                            .unwrap_or(&cover_url),
+                    );
+                    let ep_author = ep
+                        .pointer("/arc/author/name")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(|name| Artist {
+                            id: json_mid_to_option(ep.pointer("/arc/author/mid")),
+                            name: name.to_string(),
+                        })
+                        .unwrap_or_else(|| default_owner.clone());
+                    tracks.push(Track {
+                        id: TrackId::new(bvid, cid),
+                        title: if ep_title.is_empty() {
+                            bvid.to_string()
+                        } else {
+                            ep_title
+                        },
+                        artist: ep_author,
+                        duration_secs,
+                        cover_url: pic,
+                        page_count: 1,
+                        part_title: None,
+                    });
+                }
+            }
+        }
+        if !season_id.is_empty() && tracks.len() >= 2 {
+            out.push(BiliCollection {
+                id: format!("season:{season_id}"),
+                kind: CollectionKind::UgcSeason,
+                title: if title.is_empty() {
+                    format!("{} 的合集", default_owner.name)
+                } else {
+                    title
+                },
+                owner: default_owner.clone(),
+                cover_url,
+                tracks,
+            });
+        }
+    }
+
+    if let Ok((base_track, pages)) = parse_video_details(data, fallback_bvid) {
+        if pages.len() >= 2 {
+            let total = pages.len() as u32;
+            let tracks: Vec<Track> = pages
+                .into_iter()
+                .map(|p| Track {
+                    id: TrackId::new(&base_track.id.bvid, p.cid),
+                    title: if p.part.trim().is_empty() {
+                        format!("{} (P{})", base_track.title, p.page)
+                    } else {
+                        p.part.trim().to_string()
+                    },
+                    artist: base_track.artist.clone(),
+                    duration_secs: if p.duration_secs > 0 {
+                        p.duration_secs
+                    } else {
+                        base_track.duration_secs
+                    },
+                    cover_url: base_track.cover_url.clone(),
+                    page_count: total,
+                    part_title: Some(p.part),
+                })
+                .collect();
+            out.push(BiliCollection {
+                id: format!("multip:{}", base_track.id.bvid),
+                kind: CollectionKind::MultiP,
+                title: base_track.title,
+                owner: base_track.artist,
+                cover_url: base_track.cover_url,
+                tracks,
+            });
+        }
+    }
+
+    out
 }
 
 pub(crate) fn json_id_to_string(value: Option<&Value>) -> String {
@@ -1255,5 +1522,57 @@ mod tests {
         assert_eq!(reqs.len(), 2);
         assert!(reqs[0].request_line.contains("/x/web-interface/view?bvid=BV1search"));
         assert!(reqs[1].request_line.contains("cid=888999"));
+    }
+
+    #[test]
+    fn extract_collections_from_view_parses_ugc_season_and_multip() {
+        let data: Value = serde_json::json!({
+            "bvid": "BV1season",
+            "title": "主视频",
+            "pic": "//i0.hdslb.com/cover.jpg",
+            "owner": { "mid": 42, "name": "和你分享我的歌单" },
+            "pages": [
+                { "page": 1, "cid": 1001, "part": "第一首", "duration": 200 },
+                { "page": 2, "cid": 1002, "part": "第二首", "duration": 210 }
+            ],
+            "ugc_season": {
+                "id": 9988,
+                "title": "华晨宇纯享合集",
+                "cover": "//i0.hdslb.com/season.jpg",
+                "sections": [
+                    {
+                        "episodes": [
+                            {
+                                "bvid": "BV1ep1",
+                                "cid": 5001,
+                                "title": "好想我回来啊",
+                                "arc": { "duration": 306, "pic": "//i0.hdslb.com/ep1.jpg" }
+                            },
+                            {
+                                "bvid": "BV1ep2",
+                                "cid": 5002,
+                                "title": "向阳而生",
+                                "arc": { "duration": 346, "pic": "//i0.hdslb.com/ep2.jpg" }
+                            }
+                        ]
+                    }
+                ]
+            }
+        });
+
+        let cols = extract_collections_from_view(&data, "BV1season");
+        assert_eq!(cols.len(), 2);
+        assert_eq!(cols[0].kind, CollectionKind::UgcSeason);
+        assert_eq!(cols[0].id, "season:9988");
+        assert_eq!(cols[0].title, "华晨宇纯享合集");
+        assert_eq!(cols[0].owner.name, "和你分享我的歌单");
+        assert_eq!(cols[0].tracks.len(), 2);
+        assert_eq!(cols[0].tracks[0].title, "好想我回来啊");
+        assert_eq!(cols[0].tracks[0].duration_secs, 306);
+
+        assert_eq!(cols[1].kind, CollectionKind::MultiP);
+        assert_eq!(cols[1].id, "multip:BV1season");
+        assert_eq!(cols[1].tracks.len(), 2);
+        assert_eq!(cols[1].tracks[1].title, "第二首");
     }
 }

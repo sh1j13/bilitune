@@ -94,6 +94,10 @@ fn has_track_table_header(app: &App) -> bool {
         View::Search => {
             if app.search_tab == SearchTab::Local {
                 !app.local_search_matches().is_empty()
+            } else if app.search_tab == SearchTab::Playlist {
+                !app.search_loading
+                    && (app.search_active_collection.is_some()
+                        || !app.search_collections.is_empty())
             } else {
                 !app.search_loading && !app.search_results.is_empty()
             }
@@ -454,6 +458,9 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
                         let show_th = has_track_table_header(app);
                         let has_rows = if app.search_tab == SearchTab::Local {
                             !app.local_search_matches().is_empty()
+                        } else if app.search_tab == SearchTab::Playlist {
+                            app.search_active_collection.is_some()
+                                || !app.search_collections.is_empty()
                         } else {
                             !app.search_results.is_empty()
                         };
@@ -3166,11 +3173,20 @@ fn render_search_view(
     }
 
     if app.search_loading {
+        let msg = if app.search_tab == SearchTab::Playlist {
+            " 正在检索包含该歌曲的 UP 主合集与多 P 歌单..."
+        } else {
+            " 正在搜索哔哩哔哩..."
+        };
         frame.render_widget(
-            Paragraph::new(" 正在搜索哔哩哔哩...")
-                .style(Style::default().fg(colors.accent_alt)),
+            Paragraph::new(msg).style(Style::default().fg(colors.accent_alt)),
             regions.main_list,
         );
+        return;
+    }
+
+    if app.search_tab == SearchTab::Playlist {
+        render_search_collections_view(frame, regions, app, colors);
         return;
     }
 
@@ -3197,6 +3213,153 @@ fn render_search_view(
             frame,
             footer_area,
             &format!("{kind} · 第 {} 页 · 共 {} 首", app.search_page, app.search_results.len()),
+            colors,
+        );
+    }
+}
+
+fn render_search_collections_view(
+    frame: &mut Frame<'_>,
+    regions: &LayoutRegions,
+    app: &App,
+    colors: &ThemeColors,
+) {
+    if let Some(col) = &app.search_active_collection {
+        if let Some(hdr) = regions.table_header {
+            let left = format!(
+                " ◀ {} · UP 主：{} · 共 {} 首",
+                col.title,
+                col.owner.name,
+                col.tracks.len()
+            );
+            let right = "[Esc] 返回合集 ";
+            let w = hdr.width as usize;
+            let right_w = Line::from(right).width();
+            let left_trunc = truncate_to_width(&left, w.saturating_sub(right_w + 1));
+            let gap = w.saturating_sub(Line::from(left_trunc.as_str()).width() + right_w);
+            let line = Line::from(vec![
+                Span::styled(
+                    left_trunc,
+                    Style::default()
+                        .fg(colors.accent)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::raw(" ".repeat(gap)),
+                Span::styled(right, Style::default().fg(colors.text_muted)),
+            ]);
+            frame.render_widget(Paragraph::new(line), hdr);
+        }
+
+        render_track_table(
+            frame,
+            None,
+            regions.main_list,
+            regions.list_scroll_offset,
+            &col.tracks,
+            Some(app.search_collection_track_selected),
+            None,
+            app,
+            colors,
+        );
+
+        if let Some(footer_area) = regions.list_footer {
+            render_list_footer(
+                frame,
+                footer_area,
+                &format!(
+                    "{} · {} · 共 {} 首   [回车]从此处播整集  [A]整集入队  [s]顺序/循环/随机  [Esc]返回",
+                    col.kind.label(),
+                    col.title,
+                    col.tracks.len()
+                ),
+                colors,
+            );
+        }
+        return;
+    }
+
+    if app.search_collections.is_empty() {
+        let hint = if app.search_query.trim().is_empty() {
+            " 按 / 输入歌名或歌手，检索包含该歌曲的 B 站 UP 主合集与多 P 歌单。"
+        } else {
+            " 未找到包含该歌曲的 UP 主合集，可按 / 换关键词或按 [ 切到「视频音乐」。"
+        };
+        frame.render_widget(
+            Paragraph::new(hint).style(Style::default().fg(colors.text_muted)),
+            regions.main_list,
+        );
+        return;
+    }
+
+    if let Some(hdr) = regions.table_header {
+        let left = format!(" 合集  共 {} 个", app.search_collections.len());
+        let right = "曲目数 ";
+        let gap = (hdr.width as usize)
+            .saturating_sub(Line::from(left.as_str()).width() + Line::from(right).width());
+        let line = Line::from(vec![
+            Span::styled(
+                left,
+                Style::default()
+                    .fg(colors.text_secondary)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::raw(" ".repeat(gap)),
+            Span::styled(right, Style::default().fg(colors.text_muted)),
+        ]);
+        frame.render_widget(Paragraph::new(line), hdr);
+    }
+
+    let stride = regions.list_item_height.max(1) as usize;
+    let vis_items = (regions.main_list.height as usize / stride).max(1);
+    let w = regions.main_list.width as usize;
+    let items: Vec<ListItem<'_>> = app
+        .search_collections
+        .iter()
+        .skip(regions.list_scroll_offset)
+        .take(vis_items)
+        .enumerate()
+        .map(|(visible_i, col)| {
+            let idx = regions.list_scroll_offset + visible_i;
+            let is_sel = idx == app.search_collection_selected;
+            let preview = col
+                .tracks
+                .first()
+                .map(|t| format!("含：{}", t.title))
+                .unwrap_or_default();
+            let subtitle = if preview.is_empty() {
+                format!("UP 主：{}  ·  {}", col.owner.name, col.kind.label())
+            } else {
+                format!("UP 主：{}  ·  {}  ·  {preview}", col.owner.name, col.kind.label())
+            };
+            let right = format!("{} 首", col.tracks.len());
+            build_card_list_item(
+                CardItemSpec {
+                    index: idx,
+                    is_selected: is_sel,
+                    is_playing: false,
+                    title: &col.title,
+                    liked: false,
+                    subtitle: &subtitle,
+                    right_label: &right,
+                    width: w,
+                    stride,
+                    dimmed_tags: false,
+                },
+                colors,
+            )
+        })
+        .collect();
+    frame.render_widget(List::new(items), regions.main_list);
+
+    if let Some(footer_area) = regions.list_footer {
+        render_list_footer(
+            frame,
+            footer_area,
+            &format!(
+                "歌单/合集 · 第 {} 页 · 共 {} 个合集   [回车]展开选歌  [A]整集播放  [a]整集入队  [s]顺序/循环/随机",
+                app.search_page,
+                app.search_collections.len()
+            ),
             colors,
         );
     }
@@ -3874,6 +4037,12 @@ fn context_shortcut_footer(app: &App) -> &'static str {
         View::Search => {
             if app.search_focused {
                 "[回车]提交搜索  [Esc]退出输入"
+            } else if app.search_tab == SearchTab::Playlist {
+                if app.search_active_collection.is_some() {
+                    "[回车]从此处播整集 [a]单曲入队 [A]整集入队 [s]顺序/循环/随机 [Esc]返回合集"
+                } else {
+                    "[/]搜索 [回车]展开合集 [A]整集播放 [a]整集入队 [s]顺序/循环/随机 [</>]翻页"
+                }
             } else {
                 "[/]搜索 [回车]播放 [a]入队 [f]喜欢 [P]分集 [</>]翻页 [l]歌词 [?]帮助"
             }
