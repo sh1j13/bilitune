@@ -255,19 +255,24 @@ fn font_glyph(ch: char) -> [u8; 5] {
 pub struct LogicalCanvas {
     /// Row-major `LOGICAL_W * LOGICAL_H` RGB pixels.
     pixels: Vec<Rgb>,
+    /// Tracks which pixels were explicitly drawn vs untouched background (for transparent RGBA32).
+    drawn: Vec<bool>,
 }
 
 impl LogicalCanvas {
     pub fn new(bg: Rgb) -> Self {
         Self {
             pixels: vec![bg; LOGICAL_W * LOGICAL_H],
+            drawn: vec![false; LOGICAL_W * LOGICAL_H],
         }
     }
 
     #[inline]
     pub fn pset(&mut self, x: i32, y: i32, col: Rgb) {
         if x >= 0 && (x as usize) < LOGICAL_W && y >= 0 && (y as usize) < LOGICAL_H {
-            self.pixels[y as usize * LOGICAL_W + x as usize] = col;
+            let idx = y as usize * LOGICAL_W + x as usize;
+            self.pixels[idx] = col;
+            self.drawn[idx] = true;
         }
     }
 
@@ -413,6 +418,36 @@ impl LogicalCanvas {
             }
         }
         rgb
+    }
+
+    /// Nearest-neighbor integer upscale to RGBA32 (`scale × scale` solid blocks) with transparent
+    /// alpha (`0`) for untouched background pixels so the deck blends seamlessly into ANY terminal
+    /// background (including `TerminalNative` and semi-transparent terminals).
+    pub fn upscale_nearest_rgba32(&self, scale: usize) -> Vec<u8> {
+        let out_w = LOGICAL_W * scale;
+        let out_h = LOGICAL_H * scale;
+        let mut rgba = Vec::with_capacity(out_w * out_h * 4);
+        let mut row_buf = Vec::with_capacity(out_w * 4);
+        for ly in 0..LOGICAL_H {
+            row_buf.clear();
+            let base = ly * LOGICAL_W;
+            for lx in 0..LOGICAL_W {
+                let idx = base + lx;
+                let px = if self.drawn[idx] {
+                    let c = self.pixels[idx];
+                    [c[0], c[1], c[2], 255]
+                } else {
+                    [0, 0, 0, 0]
+                };
+                for _ in 0..scale {
+                    row_buf.extend_from_slice(&px);
+                }
+            }
+            for _ in 0..scale {
+                rgba.extend_from_slice(&row_buf);
+            }
+        }
+        rgba
     }
 }
 
@@ -1337,7 +1372,8 @@ pub fn render_pixel_deck_canvas(
     cv
 }
 
-/// Render the `768 × 448` (`4×` integer nearest-neighbor upscaled) RGB24 buffer for Kitty Graphics Protocol.
+/// Render the `768 × 448` (`4×` integer nearest-neighbor upscaled) RGB24 buffer for tests.
+#[allow(dead_code)]
 pub fn render_pixel_deck_kitty_rgb24(
     style: DeckStyle,
     theme: ThemePreset,
@@ -1346,6 +1382,18 @@ pub fn render_pixel_deck_kitty_rgb24(
 ) -> Vec<u8> {
     let cv = render_pixel_deck_canvas(style, theme, step, playing);
     cv.upscale_nearest_rgb24(KITTY_PIXEL_SCALE)
+}
+
+/// Render the `768 × 448` (`4×` integer nearest-neighbor upscaled) RGBA32 buffer with transparent
+/// background for Kitty Graphics Protocol (`f=32`) so it blends seamlessly with every theme.
+pub fn render_pixel_deck_kitty_rgba32(
+    style: DeckStyle,
+    theme: ThemePreset,
+    step: u32,
+    playing: bool,
+) -> Vec<u8> {
+    let cv = render_pixel_deck_canvas(style, theme, step, playing);
+    cv.upscale_nearest_rgba32(KITTY_PIXEL_SCALE)
 }
 
 /// Fallback renderer for non-Kitty terminals: nearest-neighbor samples the `192 × 112` pixel canvas

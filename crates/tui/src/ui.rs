@@ -62,6 +62,7 @@ pub struct LayoutRegions {
     pub list_item_height: u16,
     pub settings_row_map: Vec<Option<usize>>,
     pub settings_preview: Option<Rect>,
+    pub settings_deck_preview: Option<Rect>,
     pub settings_hint: Option<Rect>,
     pub transport: Rect,
     pub transport_cover: Option<Rect>,
@@ -612,6 +613,29 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
                             .split(v[1]);
                         regions.main_list = h[0];
                         regions.settings_preview = Some(h[1]);
+                        if h[1].width >= 22 && h[1].height >= 12 {
+                            let card_area = Rect::new(
+                                h[1].x + 1,
+                                h[1].y,
+                                h[1].width.saturating_sub(1),
+                                h[1].height,
+                            );
+                            let p_inner = Block::default().borders(Borders::ALL).inner(card_area);
+                            if p_inner.width >= 12 && p_inner.height >= 10 {
+                                let pchunks = Layout::default()
+                                    .direction(Direction::Vertical)
+                                    .constraints([
+                                        Constraint::Length(1),
+                                        Constraint::Length(1),
+                                        Constraint::Length(1),
+                                        Constraint::Length(2),
+                                        Constraint::Min(4),
+                                        Constraint::Length(3),
+                                    ])
+                                    .split(p_inner);
+                                regions.settings_deck_preview = Some(pchunks[4]);
+                            }
+                        }
                     } else {
                         regions.main_list = v[1];
                     }
@@ -2986,7 +3010,11 @@ fn build_card_list_item(spec: CardItemSpec<'_>, colors: &ThemeColors) -> ListIte
     } else {
         bg_style.fg(colors.text)
     };
-    let tag_style = bg_style.fg(colors.text_muted);
+    let tag_style = bg_style.fg(if spec.is_selected {
+        colors.text_secondary
+    } else {
+        colors.text_muted
+    });
     let heart_style = bg_style.fg(colors.accent);
 
     let title_w = w.saturating_sub(2 + idx_w + right_w);
@@ -4031,7 +4059,8 @@ fn render_theme_preview_card(
             Constraint::Length(1),
             Constraint::Length(1),
             Constraint::Length(1),
-            Constraint::Min(3),
+            Constraint::Length(2),
+            Constraint::Min(4),
             Constraint::Length(3),
         ])
         .split(inner);
@@ -4045,7 +4074,10 @@ fn render_theme_preview_card(
                     .fg(colors.text)
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::styled("  ·  外观配色预览", Style::default().fg(colors.text_muted)),
+            Span::styled(
+                format!("  ·  {} {}", app.deck_style.icon(), app.deck_style.label()),
+                Style::default().fg(colors.accent),
+            ),
         ])),
         chunks[0],
     );
@@ -4084,6 +4116,20 @@ fn render_theme_preview_card(
         chunks[3],
     );
 
+    // Live 16-bit Pixel Deck preview (in Kitty drawn via KittyOverlayManager RGBA32;
+    // in non-Kitty terminals drawn with half-block sampling).
+    if !app.kitty_graphics && chunks[4].width >= 8 && chunks[4].height >= 3 {
+        let fit = fit_centered_rect(chunks[4], DECK_ASPECT_RATIO);
+        render_pixel_deck_halfblock(
+            app.deck_style,
+            app.active_palette(),
+            app.deck_step,
+            true,
+            fit,
+            frame.buffer_mut(),
+        );
+    }
+
     // Sample faded/highlighted lyrics
     let lyric_sample = vec![
         Line::from(Span::styled(
@@ -4103,7 +4149,7 @@ fn render_theme_preview_card(
     ];
     frame.render_widget(
         Paragraph::new(lyric_sample).alignment(Alignment::Center),
-        chunks[4],
+        chunks[5],
     );
 }
 
@@ -5520,11 +5566,14 @@ mod tests {
         let regions = compute_layout(Rect::new(0, 0, 100, 24), &app);
         let y0 = regions.main_list.y;
         let found_dim_tag = (regions.main_list.x..regions.main_list.x + regions.main_list.width)
-            .any(|x| buf[(x, y0)].symbol() == "【" && buf[(x, y0)].fg == colors.text_muted);
+            .any(|x| buf[(x, y0)].symbol() == "【" && buf[(x, y0)].fg == colors.text_secondary);
         let found_accent_title =
             (regions.main_list.x..regions.main_list.x + regions.main_list.width)
                 .any(|x| buf[(x, y0)].symbol() == "夜" && buf[(x, y0)].fg == colors.accent);
-        assert!(found_dim_tag, "bracketed tag should be dimmed in text_muted");
+        assert!(
+            found_dim_tag,
+            "bracketed tag on selected row should use text_secondary for legibility"
+        );
         assert!(
             found_accent_title,
             "currently playing title should be highlighted in accent"

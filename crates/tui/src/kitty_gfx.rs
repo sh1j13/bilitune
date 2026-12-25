@@ -12,7 +12,7 @@ use ratatui::style::Color;
 use crate::app::{App, View};
 use crate::cover_art::render_cover_rounded_rect_rgb24;
 use crate::pixel_deck::{
-    DECK_ASPECT_RATIO, KITTY_OUT_H, KITTY_OUT_W, render_pixel_deck_kitty_rgb24,
+    DECK_ASPECT_RATIO, KITTY_OUT_H, KITTY_OUT_W, render_pixel_deck_kitty_rgba32,
 };
 use crate::ui::compute_layout;
 use crate::visualizer::theme_colors;
@@ -53,12 +53,36 @@ pub fn write_kitty_rgb_image(
     height: u32,
     rgb: &[u8],
 ) -> io::Result<()> {
-    if area.width == 0 || area.height == 0 || width == 0 || height == 0 || rgb.is_empty() {
+    write_kitty_image(out, 24, image_id, area, width, height, rgb)
+}
+
+/// Transmit and display an RGBA32 image (`f=32`, alpha-blended over terminal background) at `area`.
+pub fn write_kitty_rgba_image(
+    out: &mut impl Write,
+    image_id: u32,
+    area: Rect,
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+) -> io::Result<()> {
+    write_kitty_image(out, 32, image_id, area, width, height, rgba)
+}
+
+fn write_kitty_image(
+    out: &mut impl Write,
+    format_bits: u8,
+    image_id: u32,
+    area: Rect,
+    width: u32,
+    height: u32,
+    data: &[u8],
+) -> io::Result<()> {
+    if area.width == 0 || area.height == 0 || width == 0 || height == 0 || data.is_empty() {
         return Ok(());
     }
 
-    let mut encoder = ZlibEncoder::new(Vec::with_capacity(rgb.len() / 4), Compression::fast());
-    encoder.write_all(rgb)?;
+    let mut encoder = ZlibEncoder::new(Vec::with_capacity(data.len() / 4), Compression::fast());
+    encoder.write_all(data)?;
     let compressed = encoder.finish()?;
     let b64 = BASE64_STD.encode(&compressed);
 
@@ -76,7 +100,7 @@ pub fn write_kitty_rgb_image(
         if first {
             write!(
                 out,
-                "\x1b_Ga=T,f=24,o=z,s={width},v={height},c={},r={},i={image_id},C=1,q=2,m={more};{chunk}\x1b\\",
+                "\x1b_Ga=T,f={format_bits},o=z,s={width},v={height},c={},r={},i={image_id},C=1,q=2,m={more};{chunk}\x1b\\",
                 area.width, area.height
             )?;
             first = false;
@@ -229,10 +253,11 @@ impl KittyOverlayManager {
             || app.qr_modal.is_some()
             || app.sms_modal.is_some()
             || app.new_playlist_modal.is_some()
+            || app.rename_playlist_modal.is_some()
             || app.add_to_playlist_modal.is_some()
             || app.fullscreen_visualizer
             || app.lyrics_view_open
-            || app.view != View::Discover;
+            || !matches!(app.view, View::Discover | View::Settings);
 
         if obstructed {
             return self.clear(out);
@@ -294,12 +319,21 @@ impl KittyOverlayManager {
             flushed = true;
         }
 
-        // 2. Center-panel 16-bit game pixel deck: Vinyl / Cassette / CD (Image ID 2)
-        if let Some(deck_slot) = regions.home_deck {
+        // 2. 16-bit game pixel deck: Home center stage OR Settings live preview (Image ID 2)
+        let deck_slot = if app.view == View::Settings {
+            regions.settings_deck_preview
+        } else {
+            regions.home_deck
+        };
+        if let Some(deck_slot) = deck_slot {
             if deck_slot.width >= 8 && deck_slot.height >= 4 {
                 let fit =
                     fit_centered_rect_with_cell_aspect(deck_slot, DECK_ASPECT_RATIO, cell_aspect);
-                let playing = app.playback.status == PlaybackStatus::Playing;
+                let playing = if app.view == View::Settings {
+                    true
+                } else {
+                    app.playback.status == PlaybackStatus::Playing
+                };
                 let key = DeckCacheKey {
                     style: app.deck_style,
                     step: app.deck_step,
@@ -308,19 +342,19 @@ impl KittyOverlayManager {
                     theme,
                 };
                 if self.last_deck.as_ref() != Some(&key) {
-                    let rgb = render_pixel_deck_kitty_rgb24(
+                    let rgba = render_pixel_deck_kitty_rgba32(
                         app.deck_style,
                         theme,
                         app.deck_step,
                         playing,
                     );
-                    write_kitty_rgb_image(
+                    write_kitty_rgba_image(
                         out,
                         DECK_IMAGE_ID,
                         fit,
                         KITTY_OUT_W,
                         KITTY_OUT_H,
-                        &rgb,
+                        &rgba,
                     )?;
                     self.deck_visible = true;
                     self.last_deck = Some(key);

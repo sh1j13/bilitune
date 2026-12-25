@@ -1260,8 +1260,8 @@ impl App {
                 self.toast = None;
             }
         }
-        // Advance 16-bit pixel deck rotation every 2 ticks (100ms, ~10 FPS) ONLY when playing.
-        if self.playback.status == PlaybackStatus::Playing {
+        // Advance 16-bit pixel deck rotation every 2 ticks (100ms, ~10 FPS) when playing or previewing in Settings.
+        if self.playback.status == PlaybackStatus::Playing || self.view == View::Settings {
             self.deck_subtick = self.deck_subtick.wrapping_add(1);
             if self.deck_subtick >= 2 {
                 self.deck_subtick = 0;
