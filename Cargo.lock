@@ -177,8 +177,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
-name = "bilimusic-core"
-version = "0.1.0"
+name = "bilitune-core"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "dirs",
@@ -200,11 +200,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "bilimusic-daemon"
-version = "0.1.0"
+name = "bilitune-daemon"
+version = "1.0.0"
 dependencies = [
  "async-trait",
- "bilimusic-core",
+ "bilitune-core",
  "futures-lite",
  "getrandom 0.2.17",
  "gstreamer",
@@ -218,11 +218,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "bilimusic-tui"
-version = "0.1.0"
+name = "bilitune-tui"
+version = "1.0.0"
 dependencies = [
  "base64 0.22.1",
- "bilimusic-core",
+ "bilitune-core",
  "clap",
  "crossterm",
  "flate2",

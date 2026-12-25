@@ -2,8 +2,8 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use bilimusic_core::config::AppConfig;
-use bilimusic_core::models::{
+use bilitune_core::config::AppConfig;
+use bilitune_core::models::{
     AuthStatus, BiliCollection, FavFolder, ListeningStats, LyricsDocument, PageInfo, PlayMode,
     PlaybackState, Playlist, QrLoginInfo, QrPollStatus, Track,
     VisualizerFrame as VisualizerFrameModel,
@@ -15,7 +15,7 @@ use tokio::task::JoinHandle;
 use zbus::Connection;
 use zbus::fdo::DBusProxy;
 
-pub const CONTROL_BUS_NAME: &str = "io.github.bilimusic.Player";
+pub const CONTROL_BUS_NAME: &str = "io.github.bilitune.Player";
 pub const EXPECTED_PROTOCOL_VERSION: u32 = 2;
 
 const SPAWN_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
@@ -60,9 +60,9 @@ pub enum ClientEvent {
 }
 
 #[zbus::proxy(
-    interface = "io.github.bilimusic.Control1",
-    default_service = "io.github.bilimusic.Player",
-    default_path = "/io/github/bilimusic/Player"
+    interface = "io.github.bilitune.Control1",
+    default_service = "io.github.bilitune.Player",
+    default_path = "/io/github/bilitune/Player"
 )]
 pub trait Control1 {
     fn get_protocol_version(&self) -> zbus::Result<u32>;
@@ -168,13 +168,13 @@ pub fn play_mode_to_dbus_str(mode: PlayMode) -> &'static str {
 pub fn daemon_binary_path() -> std::path::PathBuf {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            let sibling = dir.join("bilimusicd");
+            let sibling = dir.join("bilituned");
             if sibling.is_file() {
                 return sibling;
             }
         }
     }
-    Path::new("bilimusicd").to_path_buf()
+    Path::new("bilituned").to_path_buf()
 }
 
 fn spawn_daemon_detached() -> Result<(), String> {
@@ -275,7 +275,7 @@ impl DaemonClient {
         spawn_daemon_detached()?;
 
         let deadline = Instant::now() + SPAWN_CONNECT_TIMEOUT;
-        let mut last_err = String::from("等待 bilimusicd 就绪超时");
+        let mut last_err = String::from("等待 bilituned 就绪超时");
         while Instant::now() < deadline {
             tokio::time::sleep(SPAWN_RETRY_INTERVAL).await;
             match proxy.get_protocol_version().await {
@@ -299,7 +299,7 @@ impl DaemonClient {
             }
         }
         Err(format!(
-            "bilimusicd 在 3 秒内未就绪：{last_err}"
+            "bilituned 在 3 秒内未就绪：{last_err}"
         ))
     }
 

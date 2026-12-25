@@ -10,12 +10,12 @@ mod visualizer;
 use std::io::{self, Stdout};
 use std::time::{Duration, Instant};
 
-use bilimusic_core::config::AppConfig;
-use bilimusic_core::models::{
+use bilitune_core::config::AppConfig;
+use bilitune_core::models::{
     AuthStatus, BiliCollection, FavFolder, ListeningStats, LyricsDocument, PageInfo, Playlist,
     QrLoginInfo, QrPollStatus, Track, TrackId,
 };
-use bilimusic_core::storage::LIKED_PLAYLIST_ID;
+use bilitune_core::storage::LIKED_PLAYLIST_ID;
 use clap::{Parser, Subcommand};
 use crossterm::event::{DisableMouseCapture, EnableMouseCapture, Event, EventStream};
 use crossterm::execute;
@@ -39,7 +39,7 @@ const RECONNECT_INTERVAL: Duration = Duration::from_secs(1);
 const FAV_IMPORT_MAX_PAGES: u32 = 10;
 
 #[derive(Debug, Parser)]
-#[command(name = "bilimusic", about = "哔哩哔哩 Linux/GNOME 原生终端音乐播放器")]
+#[command(name = "bilitune", about = "哔哩哔哩 Linux/GNOME 原生终端音乐播放器")]
 struct Cli {
     /// 允许同时开启多个 TUI 窗口，不替换已有会话
     #[arg(long)]
@@ -59,7 +59,7 @@ enum Command {
     Prev,
     /// 查看当前播放状态
     Status,
-    /// 停止后台 bilimusicd 守护进程
+    /// 停止后台 bilituned 守护进程
     Quit,
 }
 
@@ -128,7 +128,7 @@ enum AsyncResult {
     ConfigSaved {
         res: Result<(), String>,
     },
-    PositionSynced(bilimusic_core::models::PlaybackState),
+    PositionSynced(bilitune_core::models::PlaybackState),
     ReconnectDone(Result<ConnectedSession, String>),
 }
 
@@ -157,7 +157,7 @@ impl Drop for TerminalGuard {
         let _ = disable_raw_mode();
         let _ = execute!(
             self.terminal.backend_mut(),
-            SetTitle("哔哩音乐"),
+            SetTitle("BiliTune"),
             LeaveAlternateScreen,
             DisableMouseCapture
         );
@@ -171,7 +171,7 @@ fn install_panic_hook() {
         let _ = disable_raw_mode();
         let _ = execute!(
             io::stdout(),
-            SetTitle("哔哩音乐"),
+            SetTitle("BiliTune"),
             LeaveAlternateScreen,
             DisableMouseCapture
         );
@@ -179,15 +179,15 @@ fn install_panic_hook() {
     }));
 }
 
-pub(crate) fn format_window_title(playback: &bilimusic_core::models::PlaybackState) -> String {
+pub(crate) fn format_window_title(playback: &bilitune_core::models::PlaybackState) -> String {
     match (playback.status, playback.current_track.as_ref()) {
-        (bilimusic_core::models::PlaybackStatus::Playing, Some(track)) => {
-            format!("♪ {} — {} · 哔哩音乐", track.title, track.artist.name)
+        (bilitune_core::models::PlaybackStatus::Playing, Some(track)) => {
+            format!("♪ {} — {} · BiliTune", track.title, track.artist.name)
         }
-        (bilimusic_core::models::PlaybackStatus::Paused, Some(track)) => {
-            format!("❚❚ {} — {} · 哔哩音乐", track.title, track.artist.name)
+        (bilitune_core::models::PlaybackStatus::Paused, Some(track)) => {
+            format!("❚❚ {} — {} · BiliTune", track.title, track.artist.name)
         }
-        _ => "哔哩音乐".to_string(),
+        _ => "BiliTune".to_string(),
     }
 }
 
@@ -199,7 +199,7 @@ async fn main() {
         None => run_tui(cli.multi).await,
     };
     if let Err(err) = result {
-        eprintln!("bilimusic: {err}");
+        eprintln!("bilitune: {err}");
         std::process::exit(1);
     }
 }
@@ -221,14 +221,14 @@ async fn run_cli_command(command: Command) -> Result<(), String> {
             let pos = state.position_ms / 1000;
             let dur = state.duration_ms / 1000;
             let status_str = match state.status {
-                bilimusic_core::models::PlaybackStatus::Idle => "空闲",
-                bilimusic_core::models::PlaybackStatus::Loading => "加载中",
-                bilimusic_core::models::PlaybackStatus::Playing => "播放中",
-                bilimusic_core::models::PlaybackStatus::Paused => "已暂停",
-                bilimusic_core::models::PlaybackStatus::Buffering => "缓冲中",
-                bilimusic_core::models::PlaybackStatus::Recovering => "恢复中",
-                bilimusic_core::models::PlaybackStatus::Ended => "已播完",
-                bilimusic_core::models::PlaybackStatus::Error => "播放出错",
+                bilitune_core::models::PlaybackStatus::Idle => "空闲",
+                bilitune_core::models::PlaybackStatus::Loading => "加载中",
+                bilitune_core::models::PlaybackStatus::Playing => "播放中",
+                bilitune_core::models::PlaybackStatus::Paused => "已暂停",
+                bilitune_core::models::PlaybackStatus::Buffering => "缓冲中",
+                bilitune_core::models::PlaybackStatus::Recovering => "恢复中",
+                bilitune_core::models::PlaybackStatus::Ended => "已播完",
+                bilitune_core::models::PlaybackStatus::Error => "播放出错",
             };
             println!(
                 "{} | {} | {:02}:{:02}/{:02}:{:02} | 音量 {}% | {}",
@@ -581,7 +581,7 @@ async fn run_tui(multi: bool) -> Result<(), String> {
             }
             _ = ticker.tick() => {
                 app.tick();
-                if app.playback.status == bilimusic_core::models::PlaybackStatus::Playing {
+                if app.playback.status == bilitune_core::models::PlaybackStatus::Playing {
                     let next_pos = app.playback.position_ms.saturating_add(TICK_INTERVAL.as_millis() as u64);
                     app.playback.position_ms = if app.playback.duration_ms > 0 {
                         next_pos.min(app.playback.duration_ms)
@@ -1289,32 +1289,32 @@ mod tests {
 
     #[test]
     fn cli_parses_default_multi_and_all_subcommands() {
-        let def = Cli::try_parse_from(["bilimusic"]).unwrap();
+        let def = Cli::try_parse_from(["bilitune"]).unwrap();
         assert!(!def.multi);
         assert!(def.command.is_none());
 
-        let multi = Cli::try_parse_from(["bilimusic", "--multi"]).unwrap();
+        let multi = Cli::try_parse_from(["bilitune", "--multi"]).unwrap();
         assert!(multi.multi);
         assert!(multi.command.is_none());
 
         assert!(matches!(
-            Cli::try_parse_from(["bilimusic", "toggle"]).unwrap().command,
+            Cli::try_parse_from(["bilitune", "toggle"]).unwrap().command,
             Some(Command::Toggle)
         ));
         assert!(matches!(
-            Cli::try_parse_from(["bilimusic", "next"]).unwrap().command,
+            Cli::try_parse_from(["bilitune", "next"]).unwrap().command,
             Some(Command::Next)
         ));
         assert!(matches!(
-            Cli::try_parse_from(["bilimusic", "prev"]).unwrap().command,
+            Cli::try_parse_from(["bilitune", "prev"]).unwrap().command,
             Some(Command::Prev)
         ));
         assert!(matches!(
-            Cli::try_parse_from(["bilimusic", "status"]).unwrap().command,
+            Cli::try_parse_from(["bilitune", "status"]).unwrap().command,
             Some(Command::Status)
         ));
         assert!(matches!(
-            Cli::try_parse_from(["bilimusic", "quit"]).unwrap().command,
+            Cli::try_parse_from(["bilitune", "quit"]).unwrap().command,
             Some(Command::Quit)
         ));
     }
@@ -1333,10 +1333,10 @@ mod tests {
 
     #[test]
     fn window_title_reflects_playing_paused_and_idle_states() {
-        use bilimusic_core::models::{Artist, PlaybackState, PlaybackStatus};
+        use bilitune_core::models::{Artist, PlaybackState, PlaybackStatus};
 
         let mut state = PlaybackState::default();
-        assert_eq!(format_window_title(&state), "哔哩音乐");
+        assert_eq!(format_window_title(&state), "BiliTune");
 
         state.current_track = Some(Track {
             id: TrackId::new("BV1title", "1"),
@@ -1351,12 +1351,12 @@ mod tests {
             part_title: None,
         });
         state.status = PlaybackStatus::Idle;
-        assert_eq!(format_window_title(&state), "哔哩音乐");
+        assert_eq!(format_window_title(&state), "BiliTune");
 
         state.status = PlaybackStatus::Playing;
-        assert_eq!(format_window_title(&state), "♪ 夜曲 — 周杰伦 · 哔哩音乐");
+        assert_eq!(format_window_title(&state), "♪ 夜曲 — 周杰伦 · BiliTune");
 
         state.status = PlaybackStatus::Paused;
-        assert_eq!(format_window_title(&state), "❚❚ 夜曲 — 周杰伦 · 哔哩音乐");
+        assert_eq!(format_window_title(&state), "❚❚ 夜曲 — 周杰伦 · BiliTune");
     }
 }

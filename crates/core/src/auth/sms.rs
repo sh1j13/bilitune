@@ -23,7 +23,7 @@ const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_BODY_BYTES: usize = 16 * 1024;
 const PER_CONN_READ_TIMEOUT: Duration = Duration::from_secs(5);
 const GEETEST_SCRIPT_URL: &str = "https://static.geetest.com/static/js/gt.0.4.9.js";
-const SMS_SUCCESS_MESSAGE: &str = "验证成功，请返回 BiliMusic 终端输入短信验证码，可关闭此标签页";
+const SMS_SUCCESS_MESSAGE: &str = "验证成功，请返回 BiliTune 终端输入短信验证码，可关闭此标签页";
 
 /// Geetest GT3 challenge returned by `/x/passport-login/captcha?source=main_web`.
 #[derive(Clone, PartialEq, Eq)]
@@ -702,7 +702,7 @@ fn render_geetest_html(gt: &str, challenge: &str, state: &str) -> String {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>BiliMusic 短信登录人机验证</title>
+  <title>BiliTune 短信登录人机验证</title>
   <style>
     :root {{ color-scheme: light dark; }}
     body {{
@@ -743,7 +743,7 @@ fn render_geetest_html(gt: &str, challenge: &str, state: &str) -> String {
 </head>
 <body>
   <main class="card">
-    <h1>BiliMusic 人机验证</h1>
+    <h1>BiliTune 人机验证</h1>
     <p class="hint">请完成下方极验验证，完成后将自动回传至本地终端。</p>
     <div id="captcha"></div>
     <p id="status">正在加载人机验证组件…</p>
@@ -754,7 +754,7 @@ fn render_geetest_html(gt: &str, challenge: &str, state: &str) -> String {
       var stateToken = {state_js};
       if (typeof initGeetest !== "function") {{
         statusEl.className = "err";
-        statusEl.textContent = "无法加载极验组件，请检查网络连接后返回 BiliMusic 重试";
+        statusEl.textContent = "无法加载极验组件，请检查网络连接后返回 BiliTune 重试";
         return;
       }}
       initGeetest({{
@@ -770,13 +770,13 @@ fn render_geetest_html(gt: &str, challenge: &str, state: &str) -> String {
         }});
         captchaObj.onError(function () {{
           statusEl.className = "err";
-          statusEl.textContent = "人机验证加载或执行失败，请返回 BiliMusic 重试";
+          statusEl.textContent = "人机验证加载或执行失败，请返回 BiliTune 重试";
         }});
         captchaObj.onSuccess(function () {{
           var res = captchaObj.getValidate();
           if (!res) {{
             statusEl.className = "err";
-            statusEl.textContent = "未获取到验证结果，请返回 BiliMusic 重试";
+            statusEl.textContent = "未获取到验证结果，请返回 BiliTune 重试";
             return;
           }}
           statusEl.textContent = "正在回传验证结果…";
@@ -795,11 +795,11 @@ fn render_geetest_html(gt: &str, challenge: &str, state: &str) -> String {
               statusEl.textContent = "{SMS_SUCCESS_MESSAGE}";
             }} else {{
               statusEl.className = "err";
-              statusEl.textContent = "验证结果提交失败，请返回 BiliMusic 重试";
+              statusEl.textContent = "验证结果提交失败，请返回 BiliTune 重试";
             }}
           }}).catch(function () {{
             statusEl.className = "err";
-            statusEl.textContent = "验证结果提交失败，请返回 BiliMusic 重试";
+            statusEl.textContent = "验证结果提交失败，请返回 BiliTune 重试";
           }});
         }});
       }});
@@ -899,7 +899,7 @@ mod tests {
         assert!(!html.contains("ch<x>"));
         assert!(html.contains(r"\u003c/script\u003e"));
         assert!(html.contains("https://static.geetest.com/static/js/gt.0.4.9.js"));
-        assert!(html.contains("验证成功，请返回 BiliMusic 终端输入短信验证码，可关闭此标签页"));
+        assert!(html.contains("验证成功，请返回 BiliTune 终端输入短信验证码，可关闭此标签页"));
     }
 
     #[tokio::test]
@@ -1006,7 +1006,7 @@ mod tests {
         assert!(body.contains("gt_demo"));
         assert!(body.contains("chl_demo"));
         assert!(body.contains("product: \"popup\""));
-        assert!(body.contains("验证成功，请返回 BiliMusic 终端输入短信验证码，可关闭此标签页"));
+        assert!(body.contains("验证成功，请返回 BiliTune 终端输入短信验证码，可关闭此标签页"));
 
         // POST /callback with wrong state -> 403, server stays alive.
         let bad_payload = r#"{"state":"deadbeef","geetest_challenge":"c","geetest_validate":"v","geetest_seccode":"s"}"#;

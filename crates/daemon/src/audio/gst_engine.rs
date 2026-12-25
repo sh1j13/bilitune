@@ -2,9 +2,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::JoinHandle;
 
-use bilimusic_core::bili::client::BiliHeaders;
-use bilimusic_core::error::{BiliError, Result};
-use bilimusic_core::models::{PlaybackStatus, VisualizerFrame};
+use bilitune_core::bili::client::BiliHeaders;
+use bilitune_core::error::{BiliError, Result};
+use bilitune_core::models::{PlaybackStatus, VisualizerFrame};
 use gstreamer as gst;
 use gstreamer::prelude::*;
 use tokio::sync::{mpsc, watch};
@@ -73,11 +73,11 @@ pub(crate) fn build_audio_filter_bin(
     visualizer_active: Arc<AtomicBool>,
     latest_waveform: Arc<Mutex<Vec<i8>>>,
 ) -> Result<(gst::Bin, gst::Element)> {
-    let bin = gst::Bin::with_name("bilimusic-audio-filter");
-    let convert = make_element("audioconvert", "bilimusic-audioconvert")?;
-    let capsfilter = make_element("capsfilter", "bilimusic-capsfilter")?;
-    let spectrum = make_element("spectrum", "bilimusic-spectrum")?;
-    let identity = make_element("identity", "bilimusic-waveform-tap")?;
+    let bin = gst::Bin::with_name("bilitune-audio-filter");
+    let convert = make_element("audioconvert", "bilitune-audioconvert")?;
+    let capsfilter = make_element("capsfilter", "bilitune-capsfilter")?;
+    let spectrum = make_element("spectrum", "bilitune-spectrum")?;
+    let identity = make_element("identity", "bilitune-waveform-tap")?;
 
     let caps = gst::Caps::builder("audio/x-raw")
         .field("format", "F32LE")
@@ -197,7 +197,7 @@ impl GStreamerEngine {
         gst::init()
             .map_err(|e| BiliError::Playback(format!("failed to initialize GStreamer: {e}")))?;
 
-        let pipeline = make_element("playbin3", "bilimusic-playbin3")?;
+        let pipeline = make_element("playbin3", "bilitune-playbin3")?;
         // Enable `download` progressive buffering so qtdemux runs in pull-mode on
         // Bilibili DASH fragmented MP4 (fMP4) audio streams, making seeking reliable.
         pipeline.set_property_from_str(
@@ -248,7 +248,7 @@ impl GStreamerEngine {
         let vis_tx_for_thread = visualizer_tx.clone();
 
         let bus_thread = std::thread::Builder::new()
-            .name("bilimusic-gst-bus".into())
+            .name("bilitune-gst-bus".into())
             .spawn(move || {
                 let mut processor = SpectrumProcessor::new(DEFAULT_NUM_BARS, DEFAULT_FLOOR_DB);
                 loop {
@@ -475,7 +475,7 @@ impl Drop for GStreamerEngine {
     fn drop(&mut self) {
         self.shutdown.store(true, Ordering::Release);
         let wake =
-            gst::message::Application::builder(gst::Structure::new_empty("bilimusic-shutdown"))
+            gst::message::Application::builder(gst::Structure::new_empty("bilitune-shutdown"))
                 .build();
         let _ = self.bus.post(wake);
         if let Some(handle) = self.bus_thread.take() {

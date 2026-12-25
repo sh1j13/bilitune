@@ -1,11 +1,11 @@
 use std::collections::VecDeque;
 
-use bilimusic_core::models::{VisualizerFrame, VisualizerMode};
+use bilitune_core::models::{VisualizerFrame, VisualizerMode};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Color;
 
-pub use bilimusic_core::models::ThemePreset as ColorPalette;
+pub use bilitune_core::models::ThemePreset as ColorPalette;
 
 pub const SPECTROGRAM_HISTORY_CAP: usize = 240;
 const AGC_FLOOR: f32 = 0.18;

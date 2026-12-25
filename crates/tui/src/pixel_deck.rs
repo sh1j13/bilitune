@@ -1,6 +1,6 @@
 use std::f32::consts::{PI, TAU};
 
-use bilimusic_core::models::{AvatarStyle, DeckStyle, ThemePreset};
+use bilitune_core::models::{AvatarStyle, DeckStyle, ThemePreset};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Color;
@@ -685,7 +685,7 @@ fn render_cassette(cv: &mut LogicalCanvas, p: &PixelPalette, step: u32, playing:
     cv.fill_rect(lx + 2, ly + 19, lw - 4, 2, p.warm);
     cv.fill_rect(lx + 2, ly + lh - 14, lw - 4, 2, p.alt);
 
-    cv.draw_pixel_text(lx + 26, ly + 6, "BILIMUSIC C90", p.outline);
+    cv.draw_pixel_text(lx + 26, ly + 6, "BILITUNE C90", p.outline);
     cv.draw_pixel_text(lx + 30, ly + lh - 9, "STEREO HI-FI", p.chassis_lo);
 
     // Recessed dark center tape window
@@ -1906,7 +1906,7 @@ pub fn render_pixel_avatar_kitty_rgba32(
 }
 
 /// Render a crisp `18 × 18` logical pixel-art BiliTv mini-logo (4× nearest-neighbor upscaled to
-/// `72 × 72` RGBA32 with transparent background) for the top-left `BILI MUSIC` brand slot in Kitty.
+/// `72 × 72` RGBA32 with transparent background) for the top-left `BILI TUNE` brand slot in Kitty.
 pub fn render_bili_tv_logo_kitty_rgba32(theme: ThemePreset) -> (u32, u32, Vec<u8>) {
     const W: usize = 18;
     const H: usize = 18;

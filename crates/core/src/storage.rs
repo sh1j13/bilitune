@@ -1145,7 +1145,7 @@ mod tests {
                 .unwrap()
                 .as_nanos();
             Self(std::env::temp_dir().join(format!(
-                "bilimusic-storage-{label}-{}-{nanos}",
+                "bilitune-storage-{label}-{}-{nanos}",
                 std::process::id()
             )))
         }

@@ -1,5 +1,5 @@
 [package]
-name = "bilimusic-daemon"
+name = "bilitune-daemon"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -7,12 +7,12 @@ license.workspace = true
 repository.workspace = true
 
 [[bin]]
-name = "bilimusicd"
+name = "bilituned"
 path = "src/main.rs"
 
 [dependencies]
 async-trait.workspace = true
-bilimusic-core = { path = "../core" }
+bilitune-core = { path = "../core" }
 futures-lite.workspace = true
 getrandom.workspace = true
 gstreamer.workspace = true

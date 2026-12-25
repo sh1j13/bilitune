@@ -1,4 +1,4 @@
-use bilimusic_core::models::VisualizerFrame;
+use bilitune_core::models::VisualizerFrame;
 
 pub const SPECTRUM_BANDS: usize = 48;
 pub const DEFAULT_NUM_BARS: usize = 16;

@@ -1,20 +1,20 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use bilimusic_core::auth::keyring::{CredentialStore, Oo7KeyringStore};
-use bilimusic_core::auth::qr::QrAuthService;
-use bilimusic_core::auth::refresh::{CookieRefreshService, RefreshOutcome};
-use bilimusic_core::auth::sms::SmsAuthService;
-use bilimusic_core::bili::api::BiliApi;
-use bilimusic_core::bili::client::BiliClient;
-use bilimusic_core::cache::CoverCache;
-use bilimusic_core::config::{AppConfig, XdgPaths};
-use bilimusic_core::lyrics::LyricsService;
-use bilimusic_daemon::audio::AudioEngine;
-use bilimusic_daemon::audio::gst_engine::GStreamerEngine;
-use bilimusic_daemon::dbus::mpris::MprisSnapshot;
-use bilimusic_daemon::dbus::{CONTROL_BUS_NAME, MPRIS_BUS_NAME, start_dbus_service};
-use bilimusic_daemon::player::{AuthService, PlayerService, SmsAuthProvider, StreamResolver};
+use bilitune_core::auth::keyring::{CredentialStore, Oo7KeyringStore};
+use bilitune_core::auth::qr::QrAuthService;
+use bilitune_core::auth::refresh::{CookieRefreshService, RefreshOutcome};
+use bilitune_core::auth::sms::SmsAuthService;
+use bilitune_core::bili::api::BiliApi;
+use bilitune_core::bili::client::BiliClient;
+use bilitune_core::cache::CoverCache;
+use bilitune_core::config::{AppConfig, XdgPaths};
+use bilitune_core::lyrics::LyricsService;
+use bilitune_daemon::audio::AudioEngine;
+use bilitune_daemon::audio::gst_engine::GStreamerEngine;
+use bilitune_daemon::dbus::mpris::MprisSnapshot;
+use bilitune_daemon::dbus::{CONTROL_BUS_NAME, MPRIS_BUS_NAME, start_dbus_service};
+use bilitune_daemon::player::{AuthService, PlayerService, SmsAuthProvider, StreamResolver};
 use tokio::sync::{Mutex, mpsc, watch};
 use tracing_subscriber::EnvFilter;
 
@@ -99,7 +99,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     tracing::info!(
         control = CONTROL_BUS_NAME,
         mpris = MPRIS_BUS_NAME,
-        "bilimusicd ready on session bus"
+        "bilituned ready on session bus"
     );
 
     let audio_player = Arc::clone(&player);
@@ -194,7 +194,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     });
 
     wait_for_shutdown(&mut shutdown_rx).await;
-    tracing::info!("bilimusicd shutting down");
+    tracing::info!("bilituned shutting down");
 
     refresh_task.abort();
     restore_task.abort();

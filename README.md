@@ -1,15 +1,15 @@
-# BiliMusic (`bilimusic-tui`)
+# BiliTune (`bilitune-tui`)
 
 基于 Rust 构建的 Linux / GNOME 原生哔哩哔哩终端音乐播放器。
 
-采用 **后台守护进程（`bilimusicd`）+ 终端交互客户端（`bilimusic`）** 分离架构：关闭终端窗口后音乐继续在后台流畅播放，原生接入 PipeWire / GStreamer 音频管线、GNOME 顶栏媒体控制（MPRIS 2.2）以及 GNOME Keyring 凭证安全存储。
+采用 **后台守护进程（`bilituned`）+ 终端交互客户端（`bilitune`）** 分离架构：关闭终端窗口后音乐继续在后台流畅播放，原生接入 PipeWire / GStreamer 音频管线、GNOME 顶栏媒体控制（MPRIS 2.2）以及 GNOME Keyring 凭证安全存储。
 
 ---
 
 ## 核心特性
 
 - **后台常驻播放（Daemon + Client）**
-  - `bilimusicd` 作为用户级 D-Bus / systemd 服务在后台运行，终端关闭不中断播放；随时重新打开 `bilimusic` 或通过 GNOME 顶栏点击封面即可无感恢复界面。
+  - `bilituned` 作为用户级 D-Bus / systemd 服务在后台运行，终端关闭不中断播放；随时重新打开 `bilitune` 或通过 GNOME 顶栏点击封面即可无感恢复界面。
   - 原生 GStreamer (`playbin3`) + PipeWire 音频输出，支持 DASH 高品 / 无损 / 杜比音质选择、实时进度拖拽、断流自动断点恢复。
 - **16-bit 像素唱机（Kitty Graphics Protocol）**
   - 首页中央内置 16-bit 独立游戏风格像素唱机，提供 **黑胶唱片 / 复古磁带 / 镭射 CD** 三种模式（`v`/`V` 键或鼠标点击即时切换）。
@@ -31,10 +31,10 @@
 ## 架构概览
 
 ```text
-bilimusic-tui
+bilitune-tui
 ├── crates/core     # B 站 WBI/Web API、扫码/短信鉴权、Keyring、歌词引擎、SQLite 曲库与配置
-├── crates/daemon   # bilimusicd：GStreamer/PipeWire 播放引擎、MPRIS 2.2、Session D-Bus 控制面
-├── crates/tui      # bilimusic：ratatui 界面、16-bit 像素唱机、Kitty 图形协议渲染与 CLI 子命令
+├── crates/daemon   # bilituned：GStreamer/PipeWire 播放引擎、MPRIS 2.2、Session D-Bus 控制面
+├── crates/tui      # bilitune：ratatui 界面、16-bit 像素唱机、Kitty 图形协议渲染与 CLI 子命令
 ├── packaging/      # Fedora RPM spec、systemd 用户服务、.desktop 与 SVG 图标
 └── scripts/        # 本地安装脚本与离线可复现 RPM 构建脚本
 ```
@@ -45,10 +45,10 @@ bilimusic-tui
 
 ### 方式一：Fedora RPM 包安装（推荐）
 
-前往 [Releases](https://github.com/sh1j13/bilimusic-tui/releases) 下载 `bilimusic-0.1.0-1.fc45.x86_64.rpm`，执行：
+前往 [Releases](https://github.com/sh1j13/bilitune/releases) 下载 `bilitune-0.1.0-1.fc45.x86_64.rpm`，执行：
 
 ```bash
-sudo dnf install ./bilimusic-0.1.0-1.fc45.x86_64.rpm
+sudo dnf install ./bilitune-0.1.0-1.fc45.x86_64.rpm
 ```
 
 推荐使用 **Kitty** 终端以获得最锐利的 16-bit 像素唱机与高清圆角封面体验：
@@ -70,8 +70,8 @@ sudo dnf install cargo rust gcc pkgconf-pkg-config \
 #### 编译并安装到 `~/.local/bin`
 
 ```bash
-git clone https://github.com/sh1j13/bilimusic-tui.git
-cd bilimusic-tui
+git clone https://github.com/sh1j13/bilitune.git
+cd bilitune-tui
 cargo build --release --workspace
 ./scripts/install-local.sh
 ```
@@ -89,21 +89,21 @@ sudo dnf install rpm-build desktop-file-utils systemd-rpm-macros
 
 ## 快速使用
 
-直接启动终端界面（若后台 `bilimusicd` 未运行会自动拉起）：
+直接启动终端界面（若后台 `bilituned` 未运行会自动拉起）：
 
 ```bash
-bilimusic
+bilitune
 ```
 
 常用 CLI 快捷控制命令（适合绑定桌面快捷键或脚本调用）：
 
 ```bash
-bilimusic toggle   # 播放 / 暂停
-bilimusic next     # 下一首
-bilimusic prev     # 上一首
-bilimusic status   # 查看当前播放状态
-bilimusic quit     # 停止后台守护进程
-bilimusic --multi  # 允许同时开启多个 TUI 窗口
+bilitune toggle   # 播放 / 暂停
+bilitune next     # 下一首
+bilitune prev     # 上一首
+bilitune status   # 查看当前播放状态
+bilitune quit     # 停止后台守护进程
+bilitune --multi  # 允许同时开启多个 TUI 窗口
 ```
 
 ---
@@ -137,9 +137,9 @@ bilimusic --multi  # 允许同时开启多个 TUI 窗口
 
 遵循 XDG 规范：
 
-- 配置文件：`~/.config/bilimusic/config.toml`
-- 曲库与歌单数据库：`~/.local/share/bilimusic/library.db`
-- 封面与歌词缓存：`~/.cache/bilimusic/`
+- 配置文件：`~/.config/bilitune/config.toml`
+- 曲库与歌单数据库：`~/.local/share/bilitune/library.db`
+- 封面与歌词缓存：`~/.cache/bilitune/`
 
 ---
 

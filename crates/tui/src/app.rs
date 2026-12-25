@@ -2,15 +2,15 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use bilimusic_core::cache::cover_cache_path;
-use bilimusic_core::config::{AppConfig, XdgPaths};
-use bilimusic_core::lyrics::active_lyric_index;
-use bilimusic_core::models::{
+use bilitune_core::cache::cover_cache_path;
+use bilitune_core::config::{AppConfig, XdgPaths};
+use bilitune_core::lyrics::active_lyric_index;
+use bilitune_core::models::{
     AudioQuality, AuthStatus, BiliCollection, DeckStyle, FavFolder, ListeningRankEntry,
     ListeningStats, LyricsDocument, PageInfo, PlayMode, PlaybackState, PlaybackStatus, Playlist,
     QrLoginInfo, QrPollStatus, Track, TrackId,
 };
-use bilimusic_core::storage::LIKED_PLAYLIST_ID;
+use bilitune_core::storage::LIKED_PLAYLIST_ID;
 use crossterm::event::{
     KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
@@ -4215,7 +4215,7 @@ fn seek_action_from_click(seek_rect: Rect, x: u16, duration_ms: u64) -> Action {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bilimusic_core::models::{Artist, LyricLine, ThemePreset, TrackId};
+    use bilitune_core::models::{Artist, LyricLine, ThemePreset, TrackId};
 
     fn sample_track(bvid: &str, cid: &str, title: &str) -> Track {
         Track {
@@ -4264,7 +4264,7 @@ mod tests {
 
         app.terminal_cmd_input.clear();
         app.terminal_cmd_cursor = 0;
-        for ch in "alacritty -e bilimusic".chars() {
+        for ch in "alacritty -e bilitune".chars() {
             let act = app.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
             assert_eq!(act, Action::None);
         }
@@ -4272,7 +4272,7 @@ mod tests {
         assert!(!app.editing_terminal_cmd);
         match saved {
             Action::UpdateConfig(cfg) => {
-                assert_eq!(cfg.terminal_cmd, vec!["alacritty", "-e", "bilimusic"]);
+                assert_eq!(cfg.terminal_cmd, vec!["alacritty", "-e", "bilitune"]);
             }
             other => panic!("expected UpdateConfig, got {other:?}"),
         }
@@ -5012,7 +5012,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let temp_dir = std::env::temp_dir().join(format!(
-            "bilimusic-tui-cover-test-{}-{nanos}",
+            "bilitune-tui-cover-test-{}-{nanos}",
             std::process::id()
         ));
         std::fs::create_dir_all(&temp_dir).unwrap();
@@ -5235,7 +5235,7 @@ mod tests {
         app.saved_collections = vec![BiliCollection {
             id: "season:1".into(),
             title: "华晨宇无损合集".into(),
-            kind: bilimusic_core::models::CollectionKind::UgcSeason,
+            kind: bilitune_core::models::CollectionKind::UgcSeason,
             owner: Artist {
                 id: Some("1".into()),
                 name: "音乐UP".into(),

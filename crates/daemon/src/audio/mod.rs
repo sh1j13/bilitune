@@ -1,9 +1,9 @@
 pub mod gst_engine;
 pub mod spectrum;
 
-use bilimusic_core::bili::client::BiliHeaders;
-use bilimusic_core::error::Result;
-use bilimusic_core::models::{PlaybackStatus, VisualizerFrame};
+use bilitune_core::bili::client::BiliHeaders;
+use bilitune_core::error::Result;
+use bilitune_core::models::{PlaybackStatus, VisualizerFrame};
 use tokio::sync::watch;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

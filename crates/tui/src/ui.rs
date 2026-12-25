@@ -1,7 +1,7 @@
 use std::path::Path;
 
-use bilimusic_core::lyrics::{active_lyric_index, karaoke_lit_char_count};
-use bilimusic_core::models::{
+use bilitune_core::lyrics::{active_lyric_index, karaoke_lit_char_count};
+use bilitune_core::models::{
     DeckStyle, PlayMode, PlaybackStatus, QrPollStatus, Track, VisualizerMode,
 };
 use ratatui::Frame;
@@ -184,7 +184,7 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
     regions.transport = transport;
     regions.main_panel = body;
 
-    // Top navigation bar hitboxes: mini TV logo + BILI MUSIC + 4 dynamic icon pills (Plan B) + account pill.
+    // Top navigation bar hitboxes: mini TV logo + BILI TUNE + 4 dynamic icon pills (Plan B) + account pill.
     if top_bar.height >= 1 && top_bar.width >= 30 {
         let nav_y = top_bar.y;
         let brand_w: u16 = 16;
@@ -1651,7 +1651,7 @@ fn render_top_bar(
     let brand_spans = vec![
         Span::styled(brand_prefix, Style::default().fg(colors.accent)),
         Span::styled(
-            "BILI MUSIC",
+            "BILI TUNE",
             Style::default()
                 .fg(colors.accent)
                 .add_modifier(Modifier::BOLD),
@@ -1828,13 +1828,13 @@ fn render_lyrics_panel(
     render_centered_lyrics(frame, inner, app, dominant, colors);
 }
 
-fn quality_badge_label(q: bilimusic_core::models::AudioQuality) -> &'static str {
+fn quality_badge_label(q: bilitune_core::models::AudioQuality) -> &'static str {
     match q {
-        bilimusic_core::models::AudioQuality::HiRes => "无损音质",
-        bilimusic_core::models::AudioQuality::Dolby => "杜比全景声",
-        bilimusic_core::models::AudioQuality::K192 => "高品 192K",
-        bilimusic_core::models::AudioQuality::K132 => "标准 132K",
-        bilimusic_core::models::AudioQuality::K64 => "流畅 64K",
+        bilitune_core::models::AudioQuality::HiRes => "无损音质",
+        bilitune_core::models::AudioQuality::Dolby => "杜比全景声",
+        bilitune_core::models::AudioQuality::K192 => "高品 192K",
+        bilitune_core::models::AudioQuality::K132 => "标准 132K",
+        bilitune_core::models::AudioQuality::K64 => "流畅 64K",
     }
 }
 
@@ -3335,9 +3335,9 @@ fn build_card_list_item(spec: CardItemSpec<'_>, colors: &ThemeColors) -> ListIte
     let mut row0_spans = vec![bar_span.clone(), Span::styled(idx_str, idx_style)];
     if spec.dimmed_tags {
         let dummy = Track {
-            id: bilimusic_core::models::TrackId::new("", ""),
+            id: bilitune_core::models::TrackId::new("", ""),
             title: spec.title.to_string(),
-            artist: bilimusic_core::models::Artist {
+            artist: bilitune_core::models::Artist {
                 id: None,
                 name: String::new(),
             },
@@ -4969,7 +4969,7 @@ fn render_settings_view(
 ) {
     if let Some(hdr) = regions.panel_header {
         let left = " 偏好设置";
-        let right = "哔哩音乐 v1.0.0 ";
+        let right = "v1.0.0 ";
         let w = hdr.width as usize;
         let gap = w
             .saturating_sub(Line::from(left).width())
@@ -6730,9 +6730,9 @@ fn truncate_to_width(s: &str, max_width: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bilimusic_core::models::VisualizerFrame;
-    use bilimusic_core::config::AppConfig;
-    use bilimusic_core::models::{Artist, LyricLine, LyricsDocument, Track, TrackId};
+    use bilitune_core::models::VisualizerFrame;
+    use bilitune_core::config::AppConfig;
+    use bilitune_core::models::{Artist, LyricLine, LyricsDocument, Track, TrackId};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
@@ -6814,8 +6814,8 @@ mod tests {
         let buf = terminal.backend().buffer();
         let content: String = buf.content().iter().map(|c| c.symbol()).collect();
         let compact: String = content.chars().filter(|c| !c.is_whitespace()).collect();
-        assert!(compact.contains("BILIMUSIC"));
-        assert!(!compact.contains("BILIBILIMUSIC"));
+        assert!(compact.contains("BILITUNE"));
+        assert!(!compact.contains("BILIBILITUNE"));
         assert!(!compact.contains("哔哩音乐"));
         // Plan B dynamic pill: active tab (Discover) shows icon + label; inactive tabs show icon only.
         assert!(compact.contains("⌂首页"));
@@ -7069,7 +7069,7 @@ mod tests {
         app.open_qr_modal();
         app.apply_qr_generated(
             app.qr_request_id,
-            Ok(bilimusic_core::models::QrLoginInfo {
+            Ok(bilitune_core::models::QrLoginInfo {
                 url: "https://passport.bilibili.com/h5-app/passport/login/scan?navhide=1".into(),
                 qrcode_key: "abc".into(),
             }),
@@ -7084,7 +7084,7 @@ mod tests {
         let req_id = app.qr_request_id;
         app.apply_qr_generated(
             req_id,
-            Ok(bilimusic_core::models::QrLoginInfo {
+            Ok(bilitune_core::models::QrLoginInfo {
                 url: "https://passport.bilibili.com/h5-app/passport/login/scan?navhide=1".into(),
                 qrcode_key: "abc".into(),
             }),
@@ -7123,7 +7123,7 @@ mod tests {
         let req_id = app.qr_request_id;
         app.apply_qr_generated(
             req_id,
-            Ok(bilimusic_core::models::QrLoginInfo {
+            Ok(bilitune_core::models::QrLoginInfo {
                 url: url.into(),
                 qrcode_key: "abc".into(),
             }),
@@ -7163,7 +7163,7 @@ mod tests {
         let req_id = app.qr_request_id;
         app.apply_qr_generated(
             req_id,
-            Ok(bilimusic_core::models::QrLoginInfo {
+            Ok(bilitune_core::models::QrLoginInfo {
                 url: url.into(),
                 qrcode_key: "abc".into(),
             }),
@@ -7191,7 +7191,7 @@ mod tests {
         assert!(expected_rows > 24);
         app.apply_qr_generated(
             req_id,
-            Ok(bilimusic_core::models::QrLoginInfo {
+            Ok(bilitune_core::models::QrLoginInfo {
                 url: long_url.into(),
                 qrcode_key: "abc".into(),
             }),
@@ -7354,7 +7354,7 @@ mod tests {
 
     #[test]
     fn karaoke_active_spans_sweeps_sung_lead_and_unsung_colors() {
-        let colors = theme_colors(bilimusic_core::models::ThemePreset::CyberNeon);
+        let colors = theme_colors(bilitune_core::models::ThemePreset::CyberNeon);
         let spans = karaoke_active_spans("▌ ", "夜に駆ける", 40, 3, colors.accent, &colors);
         // Expected: prefix "▌ ", sung "夜に", lead "駆", unsung "ける"
         assert_eq!(spans.len(), 4);

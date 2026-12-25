@@ -340,7 +340,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         std::env::temp_dir().join(format!(
-            "bilimusic-cover-art-{name}-{}-{nanos}.png",
+            "bilitune-cover-art-{name}-{}-{nanos}.png",
             std::process::id()
         ))
     }

@@ -7,20 +7,20 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use bilimusic_core::auth::qr::QrAuthService;
-use bilimusic_core::auth::sms::{DEFAULT_GEETEST_TIMEOUT, SmsAuthService};
-use bilimusic_core::bili::api::{BiliApi, ResolvedStream};
-use bilimusic_core::bili::client::redact_sensitive;
-use bilimusic_core::cache::CoverCache;
-use bilimusic_core::config::{AppConfig, XdgPaths};
-use bilimusic_core::error::{BiliError, Result};
-use bilimusic_core::lyrics::LyricsService;
-use bilimusic_core::models::{
+use bilitune_core::auth::qr::QrAuthService;
+use bilitune_core::auth::sms::{DEFAULT_GEETEST_TIMEOUT, SmsAuthService};
+use bilitune_core::bili::api::{BiliApi, ResolvedStream};
+use bilitune_core::bili::client::redact_sensitive;
+use bilitune_core::cache::CoverCache;
+use bilitune_core::config::{AppConfig, XdgPaths};
+use bilitune_core::error::{BiliError, Result};
+use bilitune_core::lyrics::LyricsService;
+use bilitune_core::models::{
     AudioQuality, AuthStatus, BiliCollection, FavFolder, ListeningStats, LyricsDocument, PageInfo,
     PlayMode, PlaybackState, PlaybackStatus, Playlist, QrLoginInfo, QrPollStatus, QueueSnapshot,
     Track, VisualizerFrame,
 };
-use bilimusic_core::storage::LibraryStore;
+use bilitune_core::storage::LibraryStore;
 use tokio::sync::{Notify, broadcast, watch};
 
 use crate::audio::gst_engine::clamp_volume;
@@ -37,7 +37,7 @@ const DEFAULT_BUFFERING_TIMEOUT: Duration = Duration::from_secs(15);
 const RECOVERY_RESUME_MIN_POS_MS: u64 = 1500;
 const MAX_HISTORY_LEN: usize = 200;
 const MAX_ROAMING_SEEN: usize = 1000;
-const LIBRARY_DB_FILENAME: &str = "bilimusic.db";
+const LIBRARY_DB_FILENAME: &str = "bilitune.db";
 pub const MIN_SEARCH_PAGE_SIZE: u32 = 1;
 pub const MAX_SEARCH_PAGE_SIZE: u32 = 50;
 
@@ -637,9 +637,9 @@ impl PlayerService {
     #[cfg(test)]
     pub fn new_with_mock_engine() -> Self {
         let paths = XdgPaths {
-            config_dir: std::env::temp_dir().join("bilimusic-mock-config"),
-            data_dir: std::env::temp_dir().join("bilimusic-mock-data"),
-            cache_dir: std::env::temp_dir().join("bilimusic-mock-cache"),
+            config_dir: std::env::temp_dir().join("bilitune-mock-config"),
+            data_dir: std::env::temp_dir().join("bilitune-mock-data"),
+            cache_dir: std::env::temp_dir().join("bilitune-mock-cache"),
         };
         let store = Arc::new(Mutex::new(
             LibraryStore::open_in_memory().expect("in-memory LibraryStore"),
@@ -2915,8 +2915,8 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    use bilimusic_core::bili::client::BiliHeaders;
-    use bilimusic_core::models::{Artist, TrackId};
+    use bilitune_core::bili::client::BiliHeaders;
+    use bilitune_core::models::{Artist, TrackId};
 
     fn mock_track(bvid: &str) -> Track {
         mock_track_with_cid(bvid, "1")
@@ -2963,7 +2963,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let root = std::env::temp_dir().join(format!(
-            "bilimusic-player-{label}-{}-{nanos}",
+            "bilitune-player-{label}-{}-{nanos}",
             std::process::id()
         ));
         XdgPaths {
@@ -4258,7 +4258,7 @@ mod tests {
     #[tokio::test]
     async fn startup_restores_persisted_queue_snapshot_without_autoplaying() {
         let paths = unique_temp_paths("restore-queue");
-        let db_path = paths.data_dir.join("bilimusic.db");
+        let db_path = paths.data_dir.join("bilitune.db");
         let store = Arc::new(Mutex::new(LibraryStore::open(&db_path).unwrap()));
         let t1 = mock_track_with_cid("BV1r1", "11");
         let t2 = mock_track_with_cid("BV1r2", "22");
@@ -4305,7 +4305,7 @@ mod tests {
     #[tokio::test]
     async fn play_records_history_and_queue_mutations_persist_snapshot() {
         let paths = unique_temp_paths("history-snapshot");
-        let db_path = paths.data_dir.join("bilimusic.db");
+        let db_path = paths.data_dir.join("bilitune.db");
         let store = Arc::new(Mutex::new(LibraryStore::open(&db_path).unwrap()));
         let (mut svc, engine) = build_harness_with_store(
             Arc::new(MockResolver::new()),
@@ -4495,7 +4495,7 @@ mod tests {
         let lyrics = Arc::new(lyrics);
         let doc_old = LyricsDocument {
             source: "netease".into(),
-            lines: vec![bilimusic_core::models::LyricLine {
+            lines: vec![bilitune_core::models::LyricLine {
                 time_ms: 1000,
                 text: "Old".into(),
                 translation: None,
@@ -4505,7 +4505,7 @@ mod tests {
         };
         let doc_new = LyricsDocument {
             source: "lrclib".into(),
-            lines: vec![bilimusic_core::models::LyricLine {
+            lines: vec![bilitune_core::models::LyricLine {
                 time_ms: 2000,
                 text: "New".into(),
                 translation: Some("新".into()),
@@ -4622,7 +4622,7 @@ mod tests {
     #[tokio::test]
     async fn shutdown_preserves_live_position_ms_in_queue_snapshot() {
         let paths = unique_temp_paths("shutdown-pos");
-        let db_path = paths.data_dir.join("bilimusic.db");
+        let db_path = paths.data_dir.join("bilitune.db");
         let store = Arc::new(Mutex::new(LibraryStore::open(&db_path).unwrap()));
         let (mut svc, engine) = build_harness_with_store(
             Arc::new(MockResolver::new()),
@@ -4685,7 +4685,7 @@ mod tests {
         lyrics.gate_bvid = Some(("BV1race".into(), Arc::clone(&entered), Arc::clone(&release)));
         let doc = LyricsDocument {
             source: "netease".into(),
-            lines: vec![bilimusic_core::models::LyricLine {
+            lines: vec![bilitune_core::models::LyricLine {
                 time_ms: 1_000,
                 text: "Line".into(),
                 translation: None,

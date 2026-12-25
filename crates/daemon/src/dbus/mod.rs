@@ -3,7 +3,7 @@ pub mod mpris;
 
 use std::sync::Arc;
 
-use bilimusic_core::models::VisualizerFrame;
+use bilitune_core::models::VisualizerFrame;
 use futures_lite::StreamExt;
 use tokio::sync::{Mutex, broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
@@ -17,11 +17,11 @@ use crate::dbus::mpris::{
 };
 use crate::player::{AuthService, DaemonEvent, PlayerService, SmsAuthProvider, StreamResolver};
 
-pub const CONTROL_BUS_NAME: &str = "io.github.bilimusic.Player";
-pub const CONTROL_OBJECT_PATH: &str = "/io/github/bilimusic/Player";
-pub const CONTROL_INTERFACE: &str = "io.github.bilimusic.Control1";
+pub const CONTROL_BUS_NAME: &str = "io.github.bilitune.Player";
+pub const CONTROL_OBJECT_PATH: &str = "/io/github/bilitune/Player";
+pub const CONTROL_INTERFACE: &str = "io.github.bilitune.Control1";
 
-pub const MPRIS_BUS_NAME: &str = "org.mpris.MediaPlayer2.bilimusic";
+pub const MPRIS_BUS_NAME: &str = "org.mpris.MediaPlayer2.bilitune";
 pub const MPRIS_OBJECT_PATH: &str = "/org/mpris/MediaPlayer2";
 pub const MPRIS_ROOT_INTERFACE: &str = "org.mpris.MediaPlayer2";
 pub const MPRIS_PLAYER_INTERFACE: &str = "org.mpris.MediaPlayer2.Player";

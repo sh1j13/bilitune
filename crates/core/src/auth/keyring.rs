@@ -7,9 +7,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{BiliError, Result};
 
-pub const KEYRING_LABEL: &str = "BiliMusic Bilibili Session";
+pub const KEYRING_LABEL: &str = "BiliTune Bilibili Session";
 pub const KEYRING_ATTRIBUTES: [(&str, &str); 2] = [
-    ("application", "bilimusic"),
+    ("application", "bilitune"),
     ("kind", "bilibili-session"),
 ];
 
@@ -185,7 +185,7 @@ mod tests {
     fn keyring_attributes_match_spec() {
         assert_eq!(
             KEYRING_ATTRIBUTES,
-            [("application", "bilimusic"), ("kind", "bilibili-session")]
+            [("application", "bilitune"), ("kind", "bilibili-session")]
         );
     }
 

@@ -1,5 +1,5 @@
 [package]
-name = "bilimusic-tui"
+name = "bilitune-tui"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -7,12 +7,12 @@ license.workspace = true
 repository.workspace = true
 
 [[bin]]
-name = "bilimusic"
+name = "bilitune"
 path = "src/main.rs"
 
 [dependencies]
 base64.workspace = true
-bilimusic-core = { path = "../core" }
+bilitune-core = { path = "../core" }
 clap.workspace = true
 crossterm.workspace = true
 flate2.workspace = true

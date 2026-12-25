@@ -1,11 +1,11 @@
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=BiliMusic
+Name=BiliTune
 GenericName=Music Player
 Comment=Terminal Bilibili music player with PipeWire audio and GNOME MPRIS integration
-Exec=ptyxis --new-window -- bilimusic
-Icon=bilimusic
+Exec=ptyxis --new-window -- bilitune
+Icon=bilitune
 Terminal=false
 Categories=AudioVideo;Audio;Player;
 Keywords=music;audio;player;bilibili;tui;

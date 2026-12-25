@@ -7,11 +7,11 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "1.0.0"
 edition = "2021"
 authors = ["sh1j13"]
 license = "MIT"
-repository = "https://github.com/sh1j13/bilimusic-tui"
+repository = "https://github.com/sh1j13/bilitune"
 
 [workspace.dependencies]
 async-trait = "0.1"

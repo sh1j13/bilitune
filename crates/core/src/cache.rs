@@ -232,7 +232,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         std::env::temp_dir().join(format!(
-            "bilimusic-cache-{label}-{}-{nanos}",
+            "bilitune-cache-{label}-{}-{nanos}",
             std::process::id()
         ))
     }

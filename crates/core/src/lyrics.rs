@@ -24,7 +24,7 @@ pub const FAILURE_COOLDOWN: Duration = Duration::from_secs(180);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
 const TRANSLATION_MATCH_TOLERANCE_MS: u64 = 500;
 const NETEASE_REFERER: &str = "https://music.163.com/";
-const LRCLIB_USER_AGENT: &str = "bilimusic/0.2 (https://github.com/bilimusic)";
+const LRCLIB_USER_AGENT: &str = "bilitune/0.2 (https://github.com/bilitune)";
 
 const NOISE_KEYWORDS: &[&str] = &[
     "hi-res",
@@ -994,7 +994,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         std::env::temp_dir().join(format!(
-            "bilimusic-lyrics-{label}-{}-{nanos}",
+            "bilitune-lyrics-{label}-{}-{nanos}",
             std::process::id()
         ))
     }

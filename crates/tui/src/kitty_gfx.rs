@@ -3,7 +3,7 @@ use std::path::Path;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STD;
-use bilimusic_core::models::{AvatarStyle, DeckStyle, PlaybackStatus, ThemePreset};
+use bilitune_core::models::{AvatarStyle, DeckStyle, PlaybackStatus, ThemePreset};
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
 use ratatui::layout::Rect;

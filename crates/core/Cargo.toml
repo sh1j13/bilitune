@@ -1,5 +1,5 @@
 [package]
-name = "bilimusic-core"
+name = "bilitune-core"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true

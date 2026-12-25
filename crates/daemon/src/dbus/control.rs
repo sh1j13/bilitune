@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use bilimusic_core::config::AppConfig;
-use bilimusic_core::error::{BiliError, Result};
-use bilimusic_core::models::{
+use bilitune_core::config::AppConfig;
+use bilitune_core::error::{BiliError, Result};
+use bilitune_core::models::{
     AuthStatus, BiliCollection, FavFolder, PageInfo, PlayMode, QrPollStatus, Track,
 };
 use serde::de::DeserializeOwned;
@@ -113,7 +113,7 @@ impl Control1 {
     }
 }
 
-#[zbus::interface(name = "io.github.bilimusic.Control1")]
+#[zbus::interface(name = "io.github.bilitune.Control1")]
 impl Control1 {
     fn get_protocol_version(&self) -> u32 {
         PROTOCOL_VERSION
@@ -655,7 +655,7 @@ impl Control1 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bilimusic_core::models::{Artist, TrackId};
+    use bilitune_core::models::{Artist, TrackId};
 
     fn error_message(err: fdo::Error) -> String {
         err.to_string()
@@ -738,7 +738,7 @@ mod tests {
 
     #[test]
     fn fav_items_page_and_optional_lyrics_serialize_cleanly() {
-        use bilimusic_core::models::{LyricLine, LyricsDocument};
+        use bilitune_core::models::{LyricLine, LyricsDocument};
 
         let page = FavItemsPage {
             items: vec![Track {

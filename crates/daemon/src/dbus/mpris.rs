@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 
-use bilimusic_core::error::{BiliError, Result};
-use bilimusic_core::models::{PlayMode, PlaybackState, PlaybackStatus, Track};
+use bilitune_core::error::{BiliError, Result};
+use bilitune_core::models::{PlayMode, PlaybackState, PlaybackStatus, Track};
 use tokio::sync::{Mutex, watch};
 use zbus::fdo;
 use zbus::object_server::SignalEmitter;
@@ -15,9 +15,9 @@ use crate::dbus::MPRIS_PLAYER_INTERFACE;
 use crate::dbus::control::map_bili_error;
 use crate::player::PlayerService;
 
-pub const MPRIS_IDENTITY: &str = "BiliMusic";
-pub const MPRIS_DESKTOP_ENTRY: &str = "bilimusic";
-const NO_TRACK_PATH: &str = "/io/github/bilimusic/track";
+pub const MPRIS_IDENTITY: &str = "BiliTune";
+pub const MPRIS_DESKTOP_ENTRY: &str = "bilitune";
+const NO_TRACK_PATH: &str = "/io/github/bilitune/track";
 
 pub fn split_terminal_cmd(cmd: &[String]) -> Result<(&str, &[String])> {
     let Some(program) = cmd.first().map(String::as_str) else {
@@ -33,20 +33,20 @@ pub fn split_terminal_cmd(cmd: &[String]) -> Result<(&str, &[String])> {
     Ok((program, &cmd[1..]))
 }
 
-fn resolve_bilimusic_arg(arg: &str) -> String {
-    if arg != "bilimusic" {
+fn resolve_bilitune_arg(arg: &str) -> String {
+    if arg != "bilitune" {
         return arg.to_string();
     }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            let sibling = dir.join("bilimusic");
+            let sibling = dir.join("bilitune");
             if sibling.is_file() {
                 return sibling.to_string_lossy().into_owned();
             }
         }
     }
     if let Ok(home) = std::env::var("HOME") {
-        let local_bin = Path::new(&home).join(".local/bin/bilimusic");
+        let local_bin = Path::new(&home).join(".local/bin/bilitune");
         if local_bin.is_file() {
             return local_bin.to_string_lossy().into_owned();
         }
@@ -56,7 +56,7 @@ fn resolve_bilimusic_arg(arg: &str) -> String {
 
 pub fn spawn_terminal_detached(cmd: &[String]) -> Result<()> {
     let (program, raw_args) = split_terminal_cmd(cmd)?;
-    let args: Vec<String> = raw_args.iter().map(|a| resolve_bilimusic_arg(a)).collect();
+    let args: Vec<String> = raw_args.iter().map(|a| resolve_bilitune_arg(a)).collect();
     let mut command = Command::new(program);
     command
         .args(&args)
@@ -75,7 +75,7 @@ pub fn spawn_terminal_detached(cmd: &[String]) -> Result<()> {
     })?;
 
     let _ = std::thread::Builder::new()
-        .name("bilimusic-raise-reaper".into())
+        .name("bilitune-raise-reaper".into())
         .spawn(move || {
             let _ = child.wait();
         });
@@ -643,7 +643,7 @@ impl MprisPlayer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bilimusic_core::models::{Artist, TrackId};
+    use bilitune_core::models::{Artist, TrackId};
 
     fn mock_track(bvid: &str) -> Track {
         Track {
@@ -675,7 +675,7 @@ mod tests {
         assert_eq!(title, "Test Title");
         assert_eq!(art_url, "file:///tmp/cover.jpg");
         assert_eq!(length, 180_000_000_i64);
-        assert!(track_id.as_str().starts_with("/io/github/bilimusic/track/"));
+        assert!(track_id.as_str().starts_with("/io/github/bilitune/track/"));
         assert_eq!(artists, vec!["Test Artist".to_string()]);
         assert_eq!(album, "Bilibili");
     }
@@ -741,11 +741,11 @@ mod tests {
             "ptyxis".into(),
             "--new-window".into(),
             "--".into(),
-            "bilimusic".into(),
+            "bilitune".into(),
         ];
         let (prog, args) = split_terminal_cmd(&cmd).unwrap();
         assert_eq!(prog, "ptyxis");
-        assert_eq!(args, &["--new-window", "--", "bilimusic"]);
+        assert_eq!(args, &["--new-window", "--", "bilitune"]);
 
         assert!(split_terminal_cmd(&[]).is_err());
         assert!(split_terminal_cmd(&["   ".into()]).is_err());

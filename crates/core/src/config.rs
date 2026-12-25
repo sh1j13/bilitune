@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{BiliError, Result};
 use crate::models::{AudioQuality, AvatarStyle, DeckStyle, PlayMode, ThemePreset, VisualizerMode};
 
-const APP_DIR_NAME: &str = "bilimusic";
+const APP_DIR_NAME: &str = "bilitune";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct XdgPaths {
@@ -71,7 +71,7 @@ impl Default for AppConfig {
                 "ptyxis".into(),
                 "--new-window".into(),
                 "--".into(),
-                "bilimusic".into(),
+                "bilitune".into(),
             ],
             preferred_quality: AudioQuality::K192,
             default_play_mode: PlayMode::Sequential,
@@ -113,7 +113,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         std::env::temp_dir().join(format!(
-            "bilimusic-core-{label}-{}-{nanos}",
+            "bilitune-core-{label}-{}-{nanos}",
             std::process::id()
         ))
     }
@@ -123,7 +123,7 @@ mod tests {
         let cfg = AppConfig::default();
         assert_eq!(
             cfg.terminal_cmd,
-            vec!["ptyxis", "--new-window", "--", "bilimusic"]
+            vec!["ptyxis", "--new-window", "--", "bilitune"]
         );
         assert_eq!(cfg.preferred_quality, AudioQuality::K192);
         assert_eq!(cfg.default_visualizer, VisualizerMode::SpectrumBars);
@@ -154,7 +154,7 @@ mod tests {
         assert_eq!(partial.default_visualizer, VisualizerMode::SpectrumBars);
         assert_eq!(
             partial.terminal_cmd,
-            vec!["ptyxis", "--new-window", "--", "bilimusic"]
+            vec!["ptyxis", "--new-window", "--", "bilitune"]
         );
 
         fs::write(paths.config_file(), "not valid = [toml").unwrap();
@@ -165,13 +165,13 @@ mod tests {
     }
 
     #[test]
-    fn xdg_paths_resolve_bilimusic_subdirectories() {
+    fn xdg_paths_resolve_bilitune_subdirectories() {
         let paths = XdgPaths::resolve().unwrap();
-        assert!(paths.config_dir.ends_with("bilimusic"));
-        assert!(paths.data_dir.ends_with("bilimusic"));
-        assert!(paths.cache_dir.ends_with("bilimusic"));
-        assert!(paths.config_file().ends_with("bilimusic/config.toml"));
-        assert!(paths.covers_dir().ends_with("bilimusic/covers"));
-        assert!(paths.lyrics_dir().ends_with("bilimusic/lyrics"));
+        assert!(paths.config_dir.ends_with("bilitune"));
+        assert!(paths.data_dir.ends_with("bilitune"));
+        assert!(paths.cache_dir.ends_with("bilitune"));
+        assert!(paths.config_file().ends_with("bilitune/config.toml"));
+        assert!(paths.covers_dir().ends_with("bilitune/covers"));
+        assert!(paths.lyrics_dir().ends_with("bilitune/lyrics"));
     }
 }
