@@ -79,11 +79,13 @@ pub struct LayoutRegions {
 #[derive(Clone, Copy, Debug)]
 enum SettingsDisplayRow {
     Section(&'static str),
-    Field(usize),
+    FieldTitle(usize),
+    FieldDesc(usize),
+    Divider,
 }
 
-fn build_settings_display_rows() -> Vec<SettingsDisplayRow> {
-    let mut rows = Vec::with_capacity(SettingsField::ALL.len() + 4);
+fn build_settings_display_rows(spacious: bool) -> Vec<SettingsDisplayRow> {
+    let mut rows = Vec::with_capacity(SettingsField::ALL.len() * 3 + 4);
     let mut last_section: Option<&'static str> = None;
     for (idx, field) in SettingsField::ALL.iter().enumerate() {
         let sec = field.section();
@@ -91,7 +93,11 @@ fn build_settings_display_rows() -> Vec<SettingsDisplayRow> {
             rows.push(SettingsDisplayRow::Section(sec));
             last_section = Some(sec);
         }
-        rows.push(SettingsDisplayRow::Field(idx));
+        rows.push(SettingsDisplayRow::FieldTitle(idx));
+        if spacious {
+            rows.push(SettingsDisplayRow::FieldDesc(idx));
+            rows.push(SettingsDisplayRow::Divider);
+        }
     }
     rows
 }
@@ -632,30 +638,39 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
             }
             View::Settings => {
                 if main_inner.height >= 4 {
+                    let has_gap = main_inner.height >= 8;
+                    let mut cs = vec![Constraint::Length(1)];
+                    if has_gap {
+                        cs.push(Constraint::Length(1));
+                    }
+                    let body_i = cs.len();
+                    cs.push(Constraint::Min(1));
+                    let hint_i = cs.len();
+                    cs.push(Constraint::Length(1));
                     let v = Layout::default()
                         .direction(Direction::Vertical)
-                        .constraints([
-                            Constraint::Length(1),
-                            Constraint::Min(1),
-                            Constraint::Length(1),
-                        ])
+                        .constraints(cs)
                         .split(main_inner);
                     regions.panel_header = Some(v[0]);
-                    regions.settings_hint = Some(v[2]);
+                    regions.settings_hint = Some(v[hint_i]);
 
-                    if area.width >= 95 && v[1].width >= 60 {
+                    if area.width >= 95 && v[body_i].width >= 60 {
                         let h = Layout::default()
                             .direction(Direction::Horizontal)
-                            .constraints([Constraint::Percentage(56), Constraint::Percentage(44)])
-                            .split(v[1]);
+                            .constraints([
+                                Constraint::Percentage(55),
+                                Constraint::Length(2),
+                                Constraint::Percentage(45),
+                            ])
+                            .split(v[body_i]);
                         regions.main_list = h[0];
-                        regions.settings_preview = Some(h[1]);
-                        if h[1].width >= 22 && h[1].height >= 12 {
+                        regions.settings_preview = Some(h[2]);
+                        if h[2].width >= 22 && h[2].height >= 12 {
                             let card_area = Rect::new(
-                                h[1].x + 1,
-                                h[1].y,
-                                h[1].width.saturating_sub(1),
-                                h[1].height,
+                                h[2].x + 1,
+                                h[2].y,
+                                h[2].width.saturating_sub(1),
+                                h[2].height,
                             );
                             let p_inner = Block::default().borders(Borders::ALL).inner(card_area);
                             if p_inner.width >= 12 && p_inner.height >= 10 {
@@ -674,7 +689,7 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
                             }
                         }
                     } else {
-                        regions.main_list = v[1];
+                        regions.main_list = v[body_i];
                     }
                 } else {
                     regions.main_list = main_inner;
@@ -722,21 +737,29 @@ pub fn compute_layout(area: Rect, app: &App) -> LayoutRegions {
     let visible_rows = regions.main_list.height as usize;
     if visible_rows > 0 {
         if app.view == View::Settings {
-            let display_rows = build_settings_display_rows();
+            let spacious = visible_rows >= 16;
+            let display_rows = build_settings_display_rows(spacious);
             let sel_display = display_rows
                 .iter()
-                .position(|r| matches!(r, SettingsDisplayRow::Field(i) if *i == app.settings_selected))
+                .position(|r| matches!(r, SettingsDisplayRow::FieldTitle(i) if *i == app.settings_selected))
                 .unwrap_or(0);
-            if sel_display >= visible_rows {
-                regions.list_scroll_offset = sel_display + 1 - visible_rows;
+            let card_end = if spacious {
+                (sel_display + 2).min(display_rows.len().saturating_sub(1))
+            } else {
+                sel_display
+            };
+            if card_end >= visible_rows {
+                regions.list_scroll_offset = card_end + 1 - visible_rows;
             }
             regions.settings_row_map = display_rows
                 .iter()
                 .skip(regions.list_scroll_offset)
                 .take(visible_rows)
                 .map(|r| match r {
-                    SettingsDisplayRow::Section(_) => None,
-                    SettingsDisplayRow::Field(i) => Some(*i),
+                    SettingsDisplayRow::Section(_) | SettingsDisplayRow::Divider => None,
+                    SettingsDisplayRow::FieldTitle(i) | SettingsDisplayRow::FieldDesc(i) => {
+                        Some(*i)
+                    }
                 })
                 .collect();
         } else {
@@ -2522,9 +2545,34 @@ fn render_favorites_view(
             );
             return;
         }
+        if let Some(hdr) = regions.table_header {
+            let left = format!(
+                " ◀ B站收藏夹 / {}  ·  共 {} 首歌曲",
+                folder.title,
+                app.fav_items.len()
+            );
+            let right = "[Esc] 返回收藏夹 ";
+            let w = hdr.width as usize;
+            let right_w = Line::from(right).width();
+            let left_trunc = truncate_to_width(&left, w.saturating_sub(right_w + 1));
+            let gap = w.saturating_sub(Line::from(left_trunc.as_str()).width() + right_w);
+            frame.render_widget(
+                Paragraph::new(Line::from(vec![
+                    Span::styled(
+                        left_trunc,
+                        Style::default()
+                            .fg(colors.accent)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::raw(" ".repeat(gap)),
+                    Span::styled(right, Style::default().fg(colors.text_muted)),
+                ])),
+                hdr,
+            );
+        }
         render_track_table(
             frame,
-            regions.table_header,
+            None,
             regions.main_list,
             regions.list_scroll_offset,
             &app.fav_items,
@@ -2583,24 +2631,22 @@ fn render_favorites_view(
         .map(|(visible_i, folder)| {
             let idx = regions.list_scroll_offset + visible_i;
             let is_sel = idx == app.fav_folder_selected;
-            let kind = if folder.is_season {
-                "哔哩哔哩合集  ·  按回车浏览"
+            let (badge, kind) = if folder.is_season {
+                ("合集", "哔哩哔哩合集  ·  按回车查看曲目")
             } else {
-                "哔哩哔哩收藏夹  ·  按回车浏览 / 按 i 转存"
+                ("收藏夹", "哔哩哔哩收藏夹  ·  按回车查看曲目 / 按 i 转存歌单")
             };
-            let right = format!("{} 首", folder.media_count);
-            build_card_list_item(
-                CardItemSpec {
-                    index: idx,
+            let right = format!("{} 首 ›", folder.media_count);
+            build_collection_card_item(
+                CollectionCardSpec {
                     is_selected: is_sel,
-                    is_playing: false,
+                    badge,
                     title: &folder.title,
                     liked: false,
                     subtitle: kind,
                     right_label: &right,
                     width: w,
                     stride,
-                    dimmed_tags: false,
                 },
                 colors,
             )
@@ -2640,9 +2686,30 @@ fn render_playlists_view(
             );
             return;
         }
+        if let Some(hdr) = regions.table_header {
+            let left = format!(" ◀ 本地歌单 / {}  ·  共 {} 首歌曲", pl.name, app.playlist_tracks.len());
+            let right = "[Esc] 返回歌单 ";
+            let w = hdr.width as usize;
+            let right_w = Line::from(right).width();
+            let left_trunc = truncate_to_width(&left, w.saturating_sub(right_w + 1));
+            let gap = w.saturating_sub(Line::from(left_trunc.as_str()).width() + right_w);
+            frame.render_widget(
+                Paragraph::new(Line::from(vec![
+                    Span::styled(
+                        left_trunc,
+                        Style::default()
+                            .fg(colors.accent)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::raw(" ".repeat(gap)),
+                    Span::styled(right, Style::default().fg(colors.text_muted)),
+                ])),
+                hdr,
+            );
+        }
         render_track_table(
             frame,
-            regions.table_header,
+            None,
             regions.main_list,
             regions.list_scroll_offset,
             &app.playlist_tracks,
@@ -2696,19 +2763,17 @@ fn render_playlists_view(
             let idx = regions.list_scroll_offset + visible_i;
             let is_sel = idx == app.playlist_selected;
             let kind = "本地自建歌单  ·  按回车打开 / 按 E 重命名 / 按 d 删除";
-            let right = format!("{} 首", pl.track_count);
-            build_card_list_item(
-                CardItemSpec {
-                    index: idx,
+            let right = format!("{} 首 ›", pl.track_count);
+            build_collection_card_item(
+                CollectionCardSpec {
                     is_selected: is_sel,
-                    is_playing: false,
+                    badge: "歌单",
                     title: &pl.name,
                     liked: false,
                     subtitle: kind,
                     right_label: &right,
                     width: w,
                     stride,
-                    dimmed_tags: false,
                 },
                 colors,
             )
@@ -2836,19 +2901,17 @@ fn render_saved_collections_view(
             } else {
                 format!("UP 主：{}  ·  {}  ·  {preview}", col.owner.name, col.kind.label())
             };
-            let right = format!("{} 首", col.tracks.len());
-            build_card_list_item(
-                CardItemSpec {
-                    index: idx,
+            let right = format!("{} 首 ›", col.tracks.len());
+            build_collection_card_item(
+                CollectionCardSpec {
                     is_selected: is_sel,
-                    is_playing: false,
+                    badge: col.kind.label(),
                     title: &col.title,
                     liked: true,
                     subtitle: &subtitle,
                     right_label: &right,
                     width: w,
                     stride,
-                    dimmed_tags: false,
                 },
                 colors,
             )
@@ -2995,6 +3058,131 @@ fn build_aligned_title_spans(
         spans.push(Span::styled(" ".repeat(max_w - used), title_style));
     }
     spans
+}
+
+struct CollectionCardSpec<'a> {
+    is_selected: bool,
+    badge: &'a str,
+    title: &'a str,
+    liked: bool,
+    subtitle: &'a str,
+    right_label: &'a str,
+    width: usize,
+    stride: usize,
+}
+
+/// Distinct container card for playlists / folders / collections so they stand out immediately
+/// from individual song rows (`▤ [歌单] Title ... N 首 ›`).
+fn build_collection_card_item(
+    spec: CollectionCardSpec<'_>,
+    colors: &ThemeColors,
+) -> ListItem<'static> {
+    let w = spec.width;
+    let bg_style = if spec.is_selected {
+        Style::default().bg(colors.active_bg)
+    } else {
+        Style::default()
+    };
+
+    let bar_span = if spec.is_selected {
+        Span::styled(
+            "▌ ",
+            bg_style.fg(colors.accent).add_modifier(Modifier::BOLD),
+        )
+    } else {
+        Span::styled("  ", bg_style)
+    };
+
+    let icon_span = Span::styled(
+        "▤ ",
+        bg_style
+            .fg(if spec.is_selected {
+                colors.accent
+            } else {
+                colors.accent_alt
+            })
+            .add_modifier(Modifier::BOLD),
+    );
+    let badge_text = format!("[{}] ", spec.badge);
+    let badge_w = Line::from(badge_text.as_str()).width();
+    let badge_span = Span::styled(
+        badge_text,
+        bg_style
+            .fg(if spec.is_selected {
+                colors.accent
+            } else {
+                colors.accent_alt
+            })
+            .add_modifier(Modifier::BOLD),
+    );
+
+    let right_text = format!(" {} ", spec.right_label);
+    let right_w = Line::from(right_text.as_str()).width();
+    let right_style = bg_style.fg(if spec.is_selected {
+        colors.accent
+    } else {
+        colors.text_secondary
+    });
+
+    let title_style = if spec.is_selected {
+        bg_style.fg(colors.active_fg).add_modifier(Modifier::BOLD)
+    } else {
+        bg_style.fg(colors.text).add_modifier(Modifier::BOLD)
+    };
+    let heart_style = bg_style.fg(colors.accent);
+
+    let prefix_w = 2 + 2 + badge_w; // bar (2) + "▤ " (2) + badge
+    let title_w = w.saturating_sub(prefix_w + right_w);
+    let heart_w = if spec.liked { 2 } else { 0 };
+    let clean = truncate_to_width(spec.title, title_w.saturating_sub(heart_w));
+    let clean_w = Line::from(clean.as_str()).width();
+
+    let mut row0_spans = vec![bar_span.clone(), icon_span, badge_span, Span::styled(clean, title_style)];
+    let mut used = clean_w;
+    if spec.liked && used + 2 <= title_w {
+        row0_spans.push(Span::styled(" ♥", heart_style));
+        used += 2;
+    }
+    if used < title_w {
+        row0_spans.push(Span::styled(" ".repeat(title_w - used), bg_style));
+    }
+    row0_spans.push(Span::styled(right_text, right_style));
+
+    if spec.stride <= 1 {
+        return ListItem::new(Line::from(row0_spans)).style(bg_style);
+    }
+
+    let indent_w = 2usize; // align under badge
+    let sub_budget = w.saturating_sub(2 + indent_w + 1);
+    let sub_trunc = truncate_to_width(spec.subtitle, sub_budget);
+    let sub_w = Line::from(sub_trunc.as_str()).width();
+    let sub_pad = w.saturating_sub(2 + indent_w + sub_w);
+    let sub_style = bg_style.fg(if spec.is_selected {
+        colors.text_secondary
+    } else {
+        colors.text_muted
+    });
+
+    let row1 = Line::from(vec![
+        bar_span,
+        Span::styled(" ".repeat(indent_w), bg_style),
+        Span::styled(sub_trunc, sub_style),
+        Span::styled(" ".repeat(sub_pad), bg_style),
+    ]);
+
+    let mut lines = vec![Line::from(row0_spans), row1];
+    if spec.stride >= 3 {
+        let div_fg = if colors.native_ansi {
+            colors.border
+        } else {
+            lerp_color(colors.surface, colors.border, 0.45)
+        };
+        lines.push(Line::from(Span::styled(
+            "─".repeat(w),
+            Style::default().fg(div_fg),
+        )));
+    }
+    ListItem::new(lines)
 }
 
 struct CardItemSpec<'a> {
@@ -3531,19 +3719,17 @@ fn render_search_collections_view(
             } else {
                 format!("UP 主：{}  ·  {}  ·  {preview}", col.owner.name, col.kind.label())
             };
-            let right = format!("{} 首", col.tracks.len());
-            build_card_list_item(
-                CardItemSpec {
-                    index: idx,
+            let right = format!("{} 首 ›", col.tracks.len());
+            build_collection_card_item(
+                CollectionCardSpec {
                     is_selected: is_sel,
-                    is_playing: false,
+                    badge: col.kind.label(),
                     title: &col.title,
                     liked: app.saved_collection_ids.contains(&col.id),
                     subtitle: &subtitle,
                     right_label: &right,
                     width: w,
                     stride,
-                    dimmed_tags: false,
                 },
                 colors,
             )
@@ -3957,7 +4143,14 @@ fn render_settings_view(
         frame.render_widget(Paragraph::new(line), hdr);
     }
 
-    let display_rows = build_settings_display_rows();
+    let spacious = regions.main_list.height >= 16;
+    let display_rows = build_settings_display_rows(spacious);
+    let w = regions.main_list.width as usize;
+    let div_fg = if colors.native_ansi {
+        colors.border
+    } else {
+        lerp_color(colors.surface, colors.border, 0.45)
+    };
     let mut cursor_pos: Option<(u16, u16)> = None;
 
     let items: Vec<ListItem<'_>> = display_rows
@@ -3966,16 +4159,58 @@ fn render_settings_view(
         .take(regions.main_list.height as usize)
         .enumerate()
         .map(|(visible_i, row)| match *row {
-            SettingsDisplayRow::Section(sec_name) => ListItem::new(Line::from(vec![
-                Span::styled(
-                    format!(" {sec_name} "),
+            SettingsDisplayRow::Section(sec_name) => {
+                let prefix = format!(" ── {sec_name} ");
+                let rem = w.saturating_sub(Line::from(prefix.as_str()).width());
+                ListItem::new(Line::from(vec![
+                    Span::styled(
+                        prefix,
+                        Style::default()
+                            .fg(colors.accent)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled("─".repeat(rem), Style::default().fg(colors.border)),
+                ]))
+            }
+            SettingsDisplayRow::Divider => ListItem::new(Line::from(Span::styled(
+                "─".repeat(w),
+                Style::default().fg(div_fg),
+            ))),
+            SettingsDisplayRow::FieldDesc(idx) => {
+                let field = SettingsField::ALL[idx];
+                let is_sel = idx == app.settings_selected;
+                let bg_style = if is_sel {
+                    Style::default().bg(colors.active_bg)
+                } else {
                     Style::default()
-                        .fg(colors.accent)
-                        .add_modifier(Modifier::BOLD),
-                ),
-                Span::styled("──────────", Style::default().fg(colors.border)),
-            ])),
-            SettingsDisplayRow::Field(idx) => {
+                };
+                let bar = if is_sel {
+                    Span::styled(
+                        "▌ ",
+                        bg_style.fg(colors.accent).add_modifier(Modifier::BOLD),
+                    )
+                } else {
+                    Span::styled("  ", bg_style)
+                };
+                let desc_budget = w.saturating_sub(3);
+                let desc_trunc = truncate_to_width(field.description(), desc_budget);
+                let desc_w = Line::from(desc_trunc.as_str()).width();
+                let pad = w.saturating_sub(2 + desc_w);
+                ListItem::new(Line::from(vec![
+                    bar,
+                    Span::styled(
+                        desc_trunc,
+                        bg_style.fg(if is_sel {
+                            colors.text_secondary
+                        } else {
+                            colors.text_muted
+                        }),
+                    ),
+                    Span::styled(" ".repeat(pad), bg_style),
+                ]))
+                .style(bg_style)
+            }
+            SettingsDisplayRow::FieldTitle(idx) => {
                 let field = SettingsField::ALL[idx];
                 let is_sel = idx == app.settings_selected;
                 let value = app.settings_value_label(field);
@@ -3988,7 +4223,7 @@ fn render_settings_view(
                 };
 
                 let line = if editing_this {
-                    let prefix = format!("▌ {}：", pad_to_width(field.label(), 14));
+                    let prefix = format!("▌ {}：", field.label());
                     let before_cursor: String = app
                         .terminal_cmd_input
                         .chars()
@@ -4015,34 +4250,45 @@ fn render_settings_view(
                     } else {
                         Span::styled("  ", bg_style)
                     };
-                    let hint = if is_sel {
+                    let val_badge = if is_sel {
                         if field == SettingsField::TerminalCmd {
-                            "  [回车编辑]"
+                            format!(" {value}  [回车编辑] ")
                         } else {
-                            "  [←/→]"
+                            format!(" ‹ {value} › ")
                         }
                     } else {
-                        ""
+                        format!(" {value} ")
                     };
+                    let val_w = Line::from(val_badge.as_str()).width();
+                    let lbl_budget = w.saturating_sub(2 + val_w + 1);
+                    let lbl = truncate_to_width(field.label(), lbl_budget);
+                    let lbl_w = Line::from(lbl.as_str()).width();
+                    let gap = w.saturating_sub(2 + lbl_w + val_w);
                     Line::from(vec![
                         bar,
                         Span::styled(
-                            format!("{}：", pad_to_width(field.label(), 14)),
+                            lbl,
                             if is_sel {
                                 bg_style.fg(colors.active_fg).add_modifier(Modifier::BOLD)
                             } else {
                                 bg_style.fg(colors.text)
                             },
                         ),
+                        Span::styled(" ".repeat(gap), bg_style),
                         Span::styled(
-                            value,
-                            bg_style.fg(if is_sel {
-                                colors.accent
-                            } else {
-                                colors.text_secondary
-                            }),
+                            val_badge,
+                            bg_style
+                                .fg(if is_sel {
+                                    colors.accent
+                                } else {
+                                    colors.text_secondary
+                                })
+                                .add_modifier(if is_sel {
+                                    Modifier::BOLD
+                                } else {
+                                    Modifier::empty()
+                                }),
                         ),
-                        Span::styled(hint, bg_style.fg(colors.text_muted)),
                     ])
                 };
                 ListItem::new(line).style(bg_style)
