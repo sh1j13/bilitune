@@ -40,6 +40,10 @@ pub fn configure_http_source(src: &gst::Element, headers: &BiliHeaders) {
         let mut builder = gst::Structure::builder("headers");
         if !headers.referer.is_empty() {
             builder = builder.field("Referer", &headers.referer);
+            let origin = headers.referer.trim_end_matches('/');
+            if !origin.is_empty() {
+                builder = builder.field("Origin", origin);
+            }
         }
         if !headers.accept_language.is_empty() {
             builder = builder.field("Accept-Language", &headers.accept_language);
@@ -527,6 +531,10 @@ mod tests {
             Some("https://www.bilibili.com/")
         );
         assert_eq!(
+            extra.get::<String>("Origin").ok().as_deref(),
+            Some("https://www.bilibili.com")
+        );
+        assert_eq!(
             extra.get::<String>("Accept-Language").ok().as_deref(),
             Some("zh-CN,zh;q=0.9,en;q=0.8")
         );
@@ -548,6 +556,10 @@ mod tests {
         assert_eq!(
             extra.get::<String>("Referer").ok().as_deref(),
             Some("https://www.bilibili.com/")
+        );
+        assert_eq!(
+            extra.get::<String>("Origin").ok().as_deref(),
+            Some("https://www.bilibili.com")
         );
 
         let filesrc = gst::ElementFactory::make("filesrc")

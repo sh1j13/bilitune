@@ -2406,6 +2406,32 @@ async fn spawn_roam_fetch(ctx: TaskContext, generation: u64, seed_bvid: String) 
     }
 }
 
+fn select_stream_url_for_attempt(stream: &ResolvedStream, attempt: usize) -> &str {
+    let mut urls: Vec<&str> = Vec::with_capacity(1 + stream.backup_urls.len());
+    if !stream.url.trim().is_empty() {
+        urls.push(stream.url.as_str());
+    }
+    for backup in &stream.backup_urls {
+        let trimmed = backup.trim();
+        if !trimmed.is_empty() && !urls.contains(&trimmed) {
+            urls.push(trimmed);
+        }
+    }
+    if urls.is_empty() {
+        return stream.url.as_str();
+    }
+    urls[attempt % urls.len()]
+}
+
+fn extract_url_host(url: &str) -> &str {
+    url.split("://")
+        .nth(1)
+        .unwrap_or(url)
+        .split('/')
+        .next()
+        .unwrap_or("")
+}
+
 async fn run_load_and_recover(
     ctx: TaskContext,
     generation: u64,
@@ -2571,21 +2597,29 @@ async fn run_load_and_recover(
         let err = match resolved {
             Ok(stream) => {
                 let engine_guard = lock_unpoisoned(&ctx.engine_op_lock);
-                let still_active = {
+                let active_attempt = {
                     let mut st = lock_unpoisoned(&ctx.shared);
                     if !ctx.is_current(generation) || !st.desired_playing {
-                        false
+                        None
                     } else {
                         st.recovery_in_flight = false;
                         st.loaded_generation = Some(generation);
-                        true
+                        Some(st.recovery_attempts)
                     }
                 };
-                if !still_active {
+                let Some(attempt_idx) = active_attempt else {
                     return;
-                }
+                };
 
-                match ctx.engine.load_and_play(&stream.url, &stream.headers) {
+                let chosen_url = select_stream_url_for_attempt(&stream, attempt_idx);
+                tracing::debug!(
+                    generation,
+                    attempt = attempt_idx,
+                    host = %extract_url_host(chosen_url),
+                    backup_count = stream.backup_urls.len(),
+                    "loading audio stream candidate"
+                );
+                match ctx.engine.load_and_play(chosen_url, &stream.headers) {
                     Ok(()) => return,
                     Err(err) => {
                         let mut st = lock_unpoisoned(&ctx.shared);
@@ -5034,6 +5068,73 @@ mod tests {
         assert_eq!(
             st.current_track.as_ref().map(|t| t.id.bvid.as_str()),
             Some("BV1good02")
+        );
+    }
+
+    #[tokio::test]
+    async fn recovery_retries_rotate_through_backup_urls() {
+        let resolver = Arc::new(MockResolver::new());
+        let stream = ResolvedStream {
+            url: "https://cdn-primary.example/audio.m4s".into(),
+            backup_urls: vec![
+                "https://cdn-backup-1.example/audio.m4s".into(),
+                "https://cdn-backup-2.example/audio.m4s".into(),
+            ],
+            quality: AudioQuality::K192,
+            quality_code: 30280,
+            size_bytes: Some(1024),
+            headers: test_headers(),
+        };
+        for _ in 0..3 {
+            resolver
+                .scripted
+                .lock()
+                .unwrap()
+                .push_back(Ok(stream.clone()));
+        }
+
+        let (mut svc, engine) = build_harness_with_store(
+            Arc::clone(&resolver),
+            Arc::new(MockCovers::new()),
+            Arc::new(MockAuth::new()),
+            Arc::new(MockSmsAuth::new()),
+            Arc::new(MockLyrics::new()),
+            Arc::new(Mutex::new(LibraryStore::open_in_memory().unwrap())),
+            unique_temp_paths("backup-url-rotation"),
+        );
+        svc.set_queue(vec![mock_track_with_cid("BV1mirror", "101")]);
+
+        svc.play_at(0).await.unwrap();
+        wait_until(
+            || engine.loaded_urls.lock().unwrap().len() == 1,
+            "initial primary URL loaded",
+        )
+        .await;
+
+        svc.handle_audio_event(AudioEvent::Error("Forbidden".into()))
+            .await;
+        wait_until(
+            || engine.loaded_urls.lock().unwrap().len() == 2,
+            "first retry loaded backup URL 1",
+        )
+        .await;
+
+        svc.handle_audio_event(AudioEvent::Error("Forbidden".into()))
+            .await;
+        wait_until(
+            || engine.loaded_urls.lock().unwrap().len() == 3,
+            "second retry loaded backup URL 2",
+        )
+        .await;
+
+        let loaded = engine.loaded_urls.lock().unwrap().clone();
+        assert_eq!(
+            loaded,
+            vec![
+                "https://cdn-primary.example/audio.m4s",
+                "https://cdn-backup-1.example/audio.m4s",
+                "https://cdn-backup-2.example/audio.m4s",
+            ]
         );
     }
 }

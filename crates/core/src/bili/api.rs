@@ -459,8 +459,45 @@ fn push_stream_entries(raw: Option<&Value>, default_id: Option<u32>, out: &mut V
     }
 }
 
+fn is_mcdn_or_p2p_url(url: &str) -> bool {
+    let host = url
+        .split("://")
+        .nth(1)
+        .unwrap_or(url)
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    host.contains(".mcdn.bilivideo.")
+        || host.contains(".szbdyd.com")
+        || host.contains(".pcdn.")
+}
+
+fn prioritize_cdn_urls(base_url: String, raw_backups: Vec<String>) -> (String, Vec<String>) {
+    let mut deduped = Vec::with_capacity(1 + raw_backups.len());
+    deduped.push(base_url);
+    for candidate in raw_backups {
+        if !candidate.is_empty() && !deduped.contains(&candidate) {
+            deduped.push(candidate);
+        }
+    }
+
+    let (mut preferred, mut fallback): (Vec<String>, Vec<String>) = deduped
+        .into_iter()
+        .partition(|u| !is_mcdn_or_p2p_url(u));
+    preferred.append(&mut fallback);
+
+    let mut iter = preferred.into_iter();
+    let primary = iter.next().unwrap_or_default();
+    let backups: Vec<String> = iter.collect();
+    (primary, backups)
+}
+
 fn parse_dash_candidate(obj: &Map<String, Value>, default_id: Option<u32>) -> Option<DashCandidate> {
-    let url = obj
+    let base_url = obj
         .get("baseUrl")
         .or_else(|| obj.get("base_url"))
         .and_then(Value::as_str)
@@ -473,9 +510,10 @@ fn parse_dash_candidate(obj: &Map<String, Value>, default_id: Option<u32>) -> Op
         .and_then(|v| u32::try_from(v).ok())
         .filter(|&v| v > 0);
     let id = parsed_id.or(default_id)?;
-    let backup_urls = parse_string_array(
+    let raw_backups = parse_string_array(
         obj.get("backupUrl").or_else(|| obj.get("backup_url")),
     );
+    let (url, backup_urls) = prioritize_cdn_urls(base_url, raw_backups);
     let size_bytes = parse_positive_u64(obj.get("size"));
     Some(DashCandidate {
         id,
@@ -1574,5 +1612,28 @@ mod tests {
         assert_eq!(cols[1].id, "multip:BV1season");
         assert_eq!(cols[1].tracks.len(), 2);
         assert_eq!(cols[1].tracks[1].title, "第二首");
+    }
+
+    #[test]
+    fn prioritize_cdn_urls_promotes_upos_over_mcdn() {
+        let (primary, backups) = prioritize_cdn_urls(
+            "https://xy123x45x67x89xy.mcdn.bilivideo.cn:4483/v1/audio.m4s".into(),
+            vec![
+                "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/audio.m4s".into(),
+                "https://upos-sz-mirrorhwb.bilivideo.com/upgcxcode/audio.m4s".into(),
+                "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/audio.m4s".into(),
+            ],
+        );
+        assert_eq!(
+            primary,
+            "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/audio.m4s"
+        );
+        assert_eq!(
+            backups,
+            vec![
+                "https://upos-sz-mirrorhwb.bilivideo.com/upgcxcode/audio.m4s",
+                "https://xy123x45x67x89xy.mcdn.bilivideo.cn:4483/v1/audio.m4s",
+            ]
+        );
     }
 }

@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           bilitune
-Version:        1.0.1
+Version:        1.0.2
 Release:        1%{?dist}
 Summary:        Native Linux/GNOME terminal Bilibili music player in Rust
 
@@ -84,6 +84,11 @@ chmod 0644 %{buildroot}%{_userunitdir}/bilituned.service
 %{_userunitdir}/bilituned.service
 
 %changelog
+* Sat Dec 26 2026 sh1j13 <109404214+sh1j13@users.noreply.github.com> - 1.0.2-1
+- Prefer official UPOS CDN mirrors over MCDN/P2P nodes for DASH audio
+- Rotate through backup_urls on playback recovery retries
+- Include Origin header alongside Referer in GStreamer HTTP source
+
 * Sat Dec 26 2026 sh1j13 <109404214+sh1j13@users.noreply.github.com> - 1.0.1-1
 - Auto-skip to next track when GStreamer playback error exhausts recovery retries
 - Ensure bilituned.service starts after graphical-session.target and uses direct GIO proxy resolver
