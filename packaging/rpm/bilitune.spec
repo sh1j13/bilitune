@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           bilitune
-Version:        1.0.0
+Version:        1.0.1
 Release:        1%{?dist}
 Summary:        Native Linux/GNOME terminal Bilibili music player in Rust
 
@@ -52,7 +52,7 @@ install -Dm0755 target/release/bilitune %{buildroot}%{_bindir}/bilitune
 install -Dm0755 target/release/bilituned %{buildroot}%{_bindir}/bilituned
 
 install -dm0755 %{buildroot}%{_datadir}/applications
-sed 's|^Exec=ptyxis --new-window -- bilitune$|Exec=ptyxis --new-window -- %{_bindir}/bilitune|' \
+sed 's|-- bilitune|-- %{_bindir}/bilitune|g' \
     packaging/desktop/bilitune.desktop > %{buildroot}%{_datadir}/applications/bilitune.desktop
 chmod 0644 %{buildroot}%{_datadir}/applications/bilitune.desktop
 desktop-file-validate %{buildroot}%{_datadir}/applications/bilitune.desktop
@@ -84,6 +84,11 @@ chmod 0644 %{buildroot}%{_userunitdir}/bilituned.service
 %{_userunitdir}/bilituned.service
 
 %changelog
+* Sat Dec 26 2026 sh1j13 <109404214+sh1j13@users.noreply.github.com> - 1.0.1-1
+- Auto-skip to next track when GStreamer playback error exhausts recovery retries
+- Ensure bilituned.service starts after graphical-session.target and uses direct GIO proxy resolver
+- Prefer kitty in desktop launcher with ptyxis fallback
+
 * Sat Dec 26 2026 sh1j13 <109404214+sh1j13@users.noreply.github.com> - 1.0.0-1
 - Formal v1.0.0 release as BiliTune (bilitune / bilituned)
 - 6 16-bit pixel decks, font-independent built-in icons, Plan B dynamic top bar

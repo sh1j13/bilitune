@@ -1533,11 +1533,8 @@ impl PlayerService {
                     st.buffering_seq = st.buffering_seq.wrapping_add(1);
 
                     if !st.desired_playing || st.recovery_attempts >= MAX_RECOVERY_ATTEMPTS {
-                        st.desired_playing = false;
                         st.pending_resume_position_ms = None;
-                        st.playback.status = PlaybackStatus::Error;
-                        st.playback.error_message = Some(message.clone());
-                        Err(st.playback.clone())
+                        Err(())
                     } else {
                         let pos_ms = if live_pos > 0 {
                             live_pos
@@ -1557,17 +1554,14 @@ impl PlayerService {
                 };
 
                 match plan {
-                    Err(snapshot) => {
+                    Err(()) => {
                         tracing::warn!(
                             generation = current_gen,
                             error = %redact_sensitive(&message),
                             "playback error exhausted recovery budget"
                         );
-                        self.emit(DaemonEvent::StateChanged(snapshot));
-                        self.emit(DaemonEvent::ErrorOccurred {
-                            category: "playback".to_string(),
-                            message,
-                        });
+                        self.task_context()
+                            .transition_to_error(current_gen, "playback", message);
                     }
                     Ok((track, attempt_idx, pos_ms, snapshot)) => {
                         tracing::warn!(
@@ -4985,5 +4979,61 @@ mod tests {
             }
             other => panic!("unexpected event: {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn audio_error_exhausting_recovery_auto_skips_to_next_track() {
+        let resolver = Arc::new(MockResolver::new());
+        let (mut svc, engine) = build_harness_with_store(
+            Arc::clone(&resolver),
+            Arc::new(MockCovers::new()),
+            Arc::new(MockAuth::new()),
+            Arc::new(MockSmsAuth::new()),
+            Arc::new(MockLyrics::new()),
+            Arc::new(Mutex::new(LibraryStore::open_in_memory().unwrap())),
+            unique_temp_paths("audio-err-autoskip"),
+        );
+        svc.set_queue(vec![
+            mock_track_with_cid("BV1bad403", "101"),
+            mock_track_with_cid("BV1good02", "202"),
+        ]);
+
+        svc.play_at(0).await.unwrap();
+        wait_until(
+            || engine.loaded_urls.lock().unwrap().len() == 1,
+            "initial bad track loaded",
+        )
+        .await;
+
+        // Exhaust MAX_RECOVERY_ATTEMPTS (2 retries) on track 0.
+        for retry in 1..=MAX_RECOVERY_ATTEMPTS {
+            svc.handle_audio_event(AudioEvent::Error("Forbidden".into()))
+                .await;
+            let expected_loads = 1 + retry;
+            wait_until(
+                || engine.loaded_urls.lock().unwrap().len() == expected_loads,
+                "recovery reload completed",
+            )
+            .await;
+        }
+
+        // Next error exhausts recovery budget and should auto-skip to track 1.
+        svc.handle_audio_event(AudioEvent::Error("Forbidden".into()))
+            .await;
+        wait_until(
+            || {
+                svc.state().current_index == Some(1)
+                    && engine.loaded_urls.lock().unwrap().len() == 2 + MAX_RECOVERY_ATTEMPTS
+            },
+            "auto-skipped to second track after recovery exhaustion",
+        )
+        .await;
+
+        let st = svc.state();
+        assert_eq!(st.current_index, Some(1));
+        assert_eq!(
+            st.current_track.as_ref().map(|t| t.id.bvid.as_str()),
+            Some("BV1good02")
+        );
     }
 }

@@ -4969,7 +4969,7 @@ fn render_settings_view(
 ) {
     if let Some(hdr) = regions.panel_header {
         let left = " 偏好设置";
-        let right = "v1.0.0 ";
+        let right = concat!("v", env!("CARGO_PKG_VERSION"), " ");
         let w = hdr.width as usize;
         let gap = w
             .saturating_sub(Line::from(left).width())

@@ -24,7 +24,7 @@ install -m 0755 target/release/bilituned "${BIN_DIR}/bilituned"
 
 echo "==> Installing desktop entry and icon..."
 install -d "$APP_DIR" "$ICON_DIR"
-sed "s|^Exec=ptyxis --new-window -- bilitune$|Exec=ptyxis --new-window -- ${BIN_DIR}/bilitune|" \
+sed "s|-- bilitune|-- ${BIN_DIR}/bilitune|g" \
     packaging/desktop/bilitune.desktop > "${APP_DIR}/bilitune.desktop"
 chmod 0644 "${APP_DIR}/bilitune.desktop"
 install -m 0644 packaging/icons/bilitune.svg "${ICON_DIR}/bilitune.svg"

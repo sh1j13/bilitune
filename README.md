@@ -111,7 +111,7 @@
 前往 [GitHub Releases](https://github.com/sh1j13/bilitune/releases/latest) 下载最新的 `bilitune-*.x86_64.rpm`，执行：
 
 ```bash
-sudo dnf install ./bilitune-1.0.0-1.fc45.x86_64.rpm
+sudo dnf install ./bilitune-1.0.1-1.fc45.x86_64.rpm
 ```
 
 安装完成后会同时注册 `bilitune`、`bilituned`、应用菜单图标与 systemd 用户服务。如需安装 Kitty 终端：

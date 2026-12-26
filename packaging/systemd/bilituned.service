@@ -1,9 +1,10 @@
 [Unit]
 Description=BiliTune Background Audio Daemon
 PartOf=graphical-session.target
-After=pipewire.service
+After=graphical-session.target pipewire.service
 
 [Service]
+Environment=GIO_USE_PROXY_RESOLVER=dummy
 ExecStart=%h/.local/bin/bilituned
 Restart=on-failure
 RestartSec=2
