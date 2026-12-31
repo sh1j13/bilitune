@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           bilitune
-Version:        1.0.2
+Version:        1.0.3
 Release:        1%{?dist}
 Summary:        Native Linux/GNOME terminal Bilibili music player in Rust
 
@@ -84,6 +84,9 @@ chmod 0644 %{buildroot}%{_userunitdir}/bilituned.service
 %{_userunitdir}/bilituned.service
 
 %changelog
+* Thu Dec 31 2026 sh1j13 <109404214+sh1j13@users.noreply.github.com> - 1.0.3-1
+- Prefer official music_title and singer fields in Bilibili toplist parsing (falling back to creation_title / creation_nickname)
+
 * Sat Dec 26 2026 sh1j13 <109404214+sh1j13@users.noreply.github.com> - 1.0.2-1
 - Prefer official UPOS CDN mirrors over MCDN/P2P nodes for DASH audio
 - Rotate through backup_urls on playback recovery retries
