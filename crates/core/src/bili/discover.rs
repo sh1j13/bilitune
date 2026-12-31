@@ -325,18 +325,26 @@ fn parse_toplist_tracks(data: &Value) -> Vec<Track> {
             continue;
         }
         let cid = normalize_cid(item.get("creation_first_cid"));
-        let title = item
-            .get("creation_title")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let artist = Artist {
-            id: json_mid_to_option(item.get("creation_up")),
-            name: item
-                .get("creation_nickname")
+        let music_title = trimmed_str(item.get("music_title"));
+        let title = if music_title.is_empty() {
+            item.get("creation_title")
                 .and_then(Value::as_str)
                 .unwrap_or("")
-                .to_string(),
+                .to_string()
+        } else {
+            music_title.to_string()
+        };
+        let singer = trimmed_str(item.get("singer"));
+        let artist = Artist {
+            id: json_mid_to_option(item.get("creation_up")),
+            name: if singer.is_empty() {
+                item.get("creation_nickname")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string()
+            } else {
+                singer.to_string()
+            },
         };
         let duration_secs = parse_duration_secs(item.get("creation_duration"));
         let creation_cover = trimmed_str(item.get("creation_cover"));
@@ -818,7 +826,7 @@ mod tests {
 
         assert_eq!(tracks[0].id.bvid, "BV1rank1");
         assert_eq!(tracks[0].id.cid, "111222");
-        assert_eq!(tracks[0].title, "Video One");
+        assert_eq!(tracks[0].title, "Song One Label");
         assert_eq!(tracks[0].artist.id.as_deref(), Some("101"));
         assert_eq!(tracks[0].artist.name, "Creator One");
         assert_eq!(tracks[0].cover_url, "https://i0.hdslb.com/c1.jpg");
@@ -826,9 +834,9 @@ mod tests {
 
         assert_eq!(tracks[1].id.bvid, "BV1rank2");
         assert_eq!(tracks[1].id.cid, "");
-        assert_eq!(tracks[1].title, "Video Two");
+        assert_eq!(tracks[1].title, "Song Two Label");
         assert_eq!(tracks[1].artist.id.as_deref(), Some("202"));
-        assert_eq!(tracks[1].artist.name, "Creator Two");
+        assert_eq!(tracks[1].artist.name, "Label Singer");
         assert_eq!(tracks[1].cover_url, "https://i0.hdslb.com/c2.jpg");
         assert_eq!(tracks[1].duration_secs, 210);
 
